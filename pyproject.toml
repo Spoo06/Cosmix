@@ -1,0 +1,26 @@
+[project]
+name = "cosmix"
+version = "0.1.0"
+description = "COSMIX: Beyond Our Reality — Interactive planetary what-if laboratory"
+requires-python = ">=3.11"
+dependencies = [
+  "pydantic>=2.0",
+]
+
+[project.optional-dependencies]
+sim = [
+  "numpy>=1.26",
+]
+backend = [
+  "fastapi>=0.115",
+  "uvicorn>=0.30",
+  "anthropic>=0.40",
+  "mcp>=1.0",
+  "python-dotenv>=1.0",
+]
+dev = [
+  "pytest>=8.0",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

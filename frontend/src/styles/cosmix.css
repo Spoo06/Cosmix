@@ -1,0 +1,868 @@
+:root {
+  --bg-space: #02050d;
+  --surface: rgba(7, 14, 28, 0.72);
+  --surface-hover: rgba(14, 26, 48, 0.86);
+  --border: rgba(56, 189, 248, 0.18);
+  --border-bright: rgba(34, 211, 238, 0.45);
+  --cyan: #22d3ee;
+  --blue: #38bdf8;
+  --text: #f1f5f9;
+  --text-dim: #94a3b8;
+  --font-sans: "Inter", "Segoe UI", -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-mono: "JetBrains Mono", "Cascadia Code", Consolas, monospace;
+}
+
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+html,
+body,
+#root,
+.cosmix-root {
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: var(--bg-space);
+  color: var(--text);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+}
+
+.cosmix-canvas-wrap {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+}
+
+/* Top Bar */
+.cosmix-topbar {
+  position: fixed;
+  top: 14px;
+  left: 18px;
+  right: 18px;
+  z-index: 10;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 18px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  backdrop-filter: blur(12px);
+}
+
+.cosmix-brand {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.cosmix-emblem {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  border: 1.5px solid var(--cyan);
+  display: grid;
+  place-items: center;
+  box-shadow: 0 0 12px rgba(34, 211, 238, 0.35);
+}
+
+.cosmix-emblem-core {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--cyan);
+}
+
+.cosmix-title {
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: 0.22em;
+}
+
+.cosmix-subtitle {
+  font-size: 9px;
+  letter-spacing: 0.28em;
+  color: var(--cyan);
+  opacity: 0.88;
+}
+
+.cosmix-nav {
+  display: flex;
+  gap: 6px;
+}
+
+.cosmix-nav-btn,
+.cosmix-pill-btn,
+.cosmix-ctrl-btn {
+  background: transparent;
+  color: var(--text-dim);
+  border: 1px solid transparent;
+  border-radius: 6px;
+  padding: 6px 12px;
+  font-size: 12px;
+  letter-spacing: 0.06em;
+  cursor: pointer;
+  transition: color 0.18s ease, border-color 0.18s ease, background 0.18s ease;
+}
+
+.cosmix-nav-btn:hover,
+.cosmix-pill-btn:hover,
+.cosmix-ctrl-btn:hover {
+  color: var(--text);
+  background: var(--surface-hover);
+}
+
+.cosmix-nav-btn.is-active {
+  color: var(--cyan);
+  border-color: var(--border-bright);
+  background: rgba(34, 211, 238, 0.08);
+}
+
+.cosmix-top-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.cosmix-pill-btn {
+  border-color: var(--border);
+  font-size: 11px;
+}
+
+.cosmix-pill-btn.is-on {
+  color: var(--cyan);
+  border-color: var(--border-bright);
+}
+
+/* Side Panels */
+.cosmix-panel {
+  position: fixed;
+  top: 78px;
+  bottom: 102px;
+  width: 248px;
+  z-index: 10;
+  display: flex;
+  flex-direction: column;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  backdrop-filter: blur(12px);
+  box-shadow: 0 12px 32px rgba(2, 5, 13, 0.55);
+  transition: width 0.2s ease, opacity 0.2s ease;
+}
+
+.cosmix-panel.is-collapsed {
+  bottom: auto;
+  width: 210px;
+}
+
+.cosmix-panel-left {
+  left: 18px;
+}
+
+.cosmix-panel-right {
+  right: 18px;
+  width: 274px;
+}
+
+.cosmix-panel-right.is-collapsed {
+  width: 224px;
+}
+
+.cosmix-panel-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 11px 14px;
+  border-bottom: 1px solid var(--border);
+}
+
+.cosmix-panel.is-collapsed .cosmix-panel-header {
+  border-bottom: none;
+}
+
+.cosmix-panel-kicker {
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.18em;
+  color: var(--cyan);
+}
+
+.cosmix-collapse-btn {
+  width: 22px;
+  height: 22px;
+  border-radius: 4px;
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--text-dim);
+  cursor: pointer;
+  line-height: 1;
+}
+
+.cosmix-collapse-btn:hover {
+  color: var(--text);
+  border-color: var(--border-bright);
+}
+
+.cosmix-panel-body {
+  padding: 12px 14px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.cosmix-entity-name {
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.cosmix-entity-id {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--text-dim);
+  margin-top: -10px;
+}
+
+.cosmix-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.cosmix-section-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.14em;
+  color: var(--text-dim);
+  padding-bottom: 4px;
+  border-bottom: 1px solid rgba(148, 163, 184, 0.14);
+}
+
+.cosmix-tag {
+  font-family: var(--font-mono);
+  font-size: 9px;
+  color: var(--cyan);
+  border: 1px solid var(--border);
+  padding: 1px 6px;
+  border-radius: 4px;
+}
+
+.cosmix-kv-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.cosmix-kv-list > div {
+  display: flex;
+  justify-content: space-between;
+  font-size: 12px;
+}
+
+.cosmix-kv-list dt {
+  color: var(--text-dim);
+}
+
+.cosmix-kv-list dd {
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  color: var(--text);
+}
+
+.cosmix-muted {
+  color: var(--text-dim);
+}
+
+.cosmix-slot-list {
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.cosmix-slot-item {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 11.5px;
+  padding: 5px 8px;
+  border-radius: 6px;
+  background: rgba(15, 23, 42, 0.55);
+  border: 1px solid rgba(56, 189, 248, 0.1);
+}
+
+.cosmix-slot-badge {
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  color: var(--blue);
+}
+
+.cosmix-domain-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.cosmix-domain-row {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-bottom: 5px;
+  border-bottom: 1px solid rgba(148, 163, 184, 0.08);
+}
+
+.cosmix-domain-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.cosmix-domain-label {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.cosmix-domain-status {
+  font-size: 10.5px;
+  color: var(--text-dim);
+  line-height: 1.35;
+}
+
+.cosmix-exp-form {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.cosmix-exp-input {
+  width: 100%;
+  padding: 7px 9px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: rgba(2, 6, 18, 0.72);
+  color: var(--text);
+  font-size: 11.5px;
+  outline: none;
+}
+
+.cosmix-exp-input:focus {
+  border-color: var(--cyan);
+}
+
+.cosmix-exp-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.cosmix-check-label {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 10.5px;
+  color: var(--text-dim);
+  cursor: pointer;
+}
+
+.cosmix-exp-btns {
+  display: flex;
+  gap: 5px;
+}
+
+.cosmix-chip-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.cosmix-chip-btn {
+  background: rgba(15, 23, 42, 0.65);
+  border: 1px solid rgba(56, 189, 248, 0.16);
+  color: var(--text-dim);
+  border-radius: 5px;
+  padding: 3px 6px;
+  font-size: 10px;
+  cursor: pointer;
+  text-align: left;
+}
+
+.cosmix-chip-btn:hover,
+.cosmix-chip-btn.is-selected {
+  color: var(--cyan);
+  border-color: var(--border-bright);
+  background: rgba(34, 211, 238, 0.12);
+}
+
+.cosmix-region-picker {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.cosmix-exp-error {
+  font-size: 10.5px;
+  color: #fca5a5;
+  background: rgba(127, 29, 29, 0.35);
+  border: 1px solid rgba(248, 113, 113, 0.35);
+  border-radius: 6px;
+  padding: 6px 8px;
+}
+
+.cosmix-exp-block {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: 11px;
+  line-height: 1.4;
+}
+
+.cosmix-exp-meta {
+  color: var(--text-dim);
+}
+
+.cosmix-exp-meta strong {
+  color: var(--text);
+}
+
+.cosmix-exp-explanation {
+  white-space: pre-wrap;
+  font-family: var(--font-sans);
+  font-size: 10.8px;
+  line-height: 1.45;
+  color: var(--text);
+  background: rgba(2, 6, 18, 0.55);
+  border: 1px solid rgba(56, 189, 248, 0.14);
+  border-radius: 6px;
+  padding: 7px 8px;
+}
+
+.cosmix-uncertainties {
+  font-size: 10.5px;
+  color: var(--text-dim);
+}
+
+.cosmix-uncertainties summary {
+  cursor: pointer;
+  color: var(--cyan);
+}
+
+.cosmix-uncertainties ul {
+  margin-top: 4px;
+  padding-left: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.cosmix-conf-pill {
+  font-family: var(--font-mono);
+  font-size: 9px;
+  text-transform: uppercase;
+  padding: 1px 5px;
+  border-radius: 4px;
+  border: 1px solid var(--border);
+}
+
+.cosmix-conf-pill.is-established {
+  color: #6ee7b7;
+  border-color: rgba(110, 231, 183, 0.35);
+}
+
+.cosmix-conf-pill.is-approximate {
+  color: var(--cyan);
+  border-color: var(--border-bright);
+}
+
+.cosmix-conf-pill.is-speculative {
+  color: #fcd34d;
+  border-color: rgba(252, 211, 77, 0.35);
+}
+
+/* Stage B: Earth Lab Controls, Globe Beacons & Surface Exploration */
+.cosmix-subtabs {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.cosmix-subtab {
+  flex: 1;
+  padding: 5px 8px;
+  font-size: 11px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--text-dim);
+  cursor: pointer;
+}
+
+.cosmix-subtab.is-active {
+  color: var(--cyan);
+  border-color: var(--border-bright);
+  background: rgba(34, 211, 238, 0.1);
+}
+
+.cosmix-sim-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #64748b;
+  flex-shrink: 0;
+}
+
+.cosmix-sim-dot.is-on {
+  background: #34d399;
+  box-shadow: 0 0 8px rgba(52, 211, 153, 0.65);
+}
+
+.cosmix-surface-launch-btn,
+.cosmix-return-btn {
+  padding: 7px 11px;
+  border-radius: 6px;
+  border: 1px solid var(--border-bright);
+  background: rgba(34, 211, 238, 0.14);
+  color: var(--cyan);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  cursor: pointer;
+  transition: background 0.18s ease, box-shadow 0.18s ease;
+}
+
+.cosmix-surface-launch-btn:hover,
+.cosmix-return-btn:hover {
+  background: rgba(34, 211, 238, 0.24);
+  box-shadow: 0 0 14px rgba(34, 211, 238, 0.25);
+}
+
+.cosmix-controls-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+}
+
+.cosmix-slider-group {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.cosmix-slider-group input[type="range"] {
+  width: 100%;
+  accent-color: var(--cyan);
+  cursor: pointer;
+}
+
+.cosmix-slider-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 11.5px;
+  color: var(--text-dim);
+}
+
+.cosmix-mono {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--text);
+}
+
+.cosmix-mini-row,
+.cosmix-seg-row {
+  display: flex;
+  gap: 5px;
+}
+
+.cosmix-seg-btn {
+  flex: 1;
+  padding: 4px 6px;
+  font-size: 10.5px;
+  border-radius: 5px;
+  border: 1px solid var(--border);
+  background: rgba(15, 23, 42, 0.55);
+  color: var(--text-dim);
+  cursor: pointer;
+}
+
+.cosmix-seg-btn.is-active {
+  color: var(--cyan);
+  border-color: var(--border-bright);
+  background: rgba(34, 211, 238, 0.12);
+}
+
+.cosmix-globe-pin {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 9px;
+  border-radius: 999px;
+  border: 1px solid rgba(34, 211, 238, 0.55);
+  background: rgba(4, 12, 26, 0.85);
+  color: var(--text);
+  font-size: 10.5px;
+  white-space: nowrap;
+  cursor: pointer;
+  backdrop-filter: blur(6px);
+  box-shadow: 0 0 14px rgba(34, 211, 238, 0.28);
+}
+
+.cosmix-globe-pin.is-hot {
+  border-color: #ffffff;
+  color: var(--cyan);
+}
+
+.cosmix-globe-pin-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--cyan);
+}
+
+.cosmix-globe-pin-cta {
+  color: var(--cyan);
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  text-transform: uppercase;
+}
+
+.cosmix-entering-banner {
+  position: fixed;
+  top: 78px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 20;
+  padding: 8px 16px;
+  border-radius: 999px;
+  background: rgba(4, 12, 26, 0.88);
+  border: 1px solid var(--border-bright);
+  color: var(--cyan);
+  font-size: 12px;
+  letter-spacing: 0.08em;
+  backdrop-filter: blur(10px);
+}
+
+.cosmix-surface-tag {
+  padding: 5px 9px;
+  border-radius: 7px;
+  background: rgba(4, 11, 24, 0.78);
+  border: 1px solid rgba(56, 189, 248, 0.35);
+  backdrop-filter: blur(8px);
+  pointer-events: none;
+  white-space: nowrap;
+}
+
+.cosmix-surface-tag-title {
+  font-size: 9.5px;
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--cyan);
+}
+
+.cosmix-surface-tag-body {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--text);
+}
+
+.cosmix-region-head {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.cosmix-metric-list {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.cosmix-metric-row {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-bottom: 5px;
+  border-bottom: 1px solid rgba(148, 163, 184, 0.1);
+}
+
+.cosmix-metric-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px;
+}
+
+.cosmix-metric-name {
+  font-size: 10.5px;
+  color: var(--text-dim);
+}
+
+.cosmix-basis-pill {
+  font-family: var(--font-mono);
+  font-size: 8.5px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  border: 1px solid var(--border);
+  color: var(--blue);
+}
+
+.cosmix-basis-pill.is-established_geometry {
+  color: #6ee7b7;
+  border-color: rgba(110, 231, 183, 0.3);
+}
+
+.cosmix-metric-vals {
+  display: flex;
+  justify-content: space-between;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--text);
+}
+
+.cosmix-disclaimer {
+  font-size: 10px;
+  color: #cbd5e1;
+  background: rgba(15, 23, 42, 0.6);
+  border-left: 2px solid var(--cyan);
+  padding: 5px 8px;
+  line-height: 1.4;
+}
+
+.cosmix-change-list {
+  padding-left: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 10.8px;
+  color: var(--text);
+  line-height: 1.4;
+}
+
+.cosmix-confidence-bar {
+  height: 5px;
+  border-radius: 999px;
+  background: rgba(148, 163, 184, 0.16);
+  overflow: hidden;
+}
+
+.cosmix-confidence-fill {
+  height: 100%;
+  background: linear-gradient(90deg, var(--blue), var(--cyan));
+}
+
+.cosmix-confidence-caption {
+  font-size: 10px;
+  color: var(--text-dim);
+}
+
+/* Bottom Bar */
+.cosmix-bottom-bar {
+  position: fixed;
+  left: 18px;
+  right: 18px;
+  bottom: 14px;
+  z-index: 10;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 16px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  backdrop-filter: blur(12px);
+}
+
+.cosmix-controls-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.cosmix-control-group {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.cosmix-ctrl-btn {
+  border-color: var(--border);
+  font-size: 11px;
+  padding: 5px 10px;
+}
+
+.cosmix-ctrl-btn.is-active {
+  color: var(--cyan);
+  border-color: var(--border-bright);
+  background: rgba(34, 211, 238, 0.1);
+}
+
+.cosmix-ctrl-subtle {
+  border-color: rgba(148, 163, 184, 0.16);
+}
+
+.cosmix-timeline-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  border-top: 1px solid rgba(148, 163, 184, 0.14);
+  padding-top: 7px;
+}
+
+.cosmix-timeline-label {
+  font-size: 10px;
+  letter-spacing: 0.15em;
+  color: var(--cyan);
+  white-space: nowrap;
+}
+
+.cosmix-timeline-slider {
+  flex: 1;
+  accent-color: var(--cyan);
+  cursor: pointer;
+}
+
+.cosmix-timeline-readout {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--text);
+  min-width: 132px;
+  text-align: right;
+}
+
+@media (max-width: 1120px) {
+  .cosmix-panel-left {
+    width: 216px;
+  }
+  .cosmix-panel-right {
+    width: 236px;
+  }
+}
+
+@media (max-width: 820px) {
+  .cosmix-topbar {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .cosmix-panel {
+    top: 118px;
+    bottom: 116px;
+    width: calc(50vw - 24px);
+    max-width: 240px;
+  }
+  .cosmix-panel.is-collapsed {
+    bottom: auto;
+    width: 175px;
+  }
+}

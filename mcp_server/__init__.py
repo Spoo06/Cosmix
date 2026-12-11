@@ -1,0 +1,1 @@
+"""COSMIX Model Context Protocol (MCP) server package."""
