@@ -51,7 +51,7 @@ class InProcessMCPBridge:
             {
                 "name": tool.name,
                 "description": tool.description or "",
-                "input_schema": tool.input_schema,
+                "input_schema": getattr(tool, "input_schema", None) or getattr(tool, "inputSchema", {}),
             }
             for tool in tools
         ]

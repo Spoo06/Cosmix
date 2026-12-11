@@ -8,7 +8,15 @@ import * as THREE from "three";
  * Visual orbital distance is compressed logarithmically so Earth and Moon remain
  * readable together in the exploratory viewport while preserving relative scale ordering.
  */
-export function MoonModel({ moons, textures, showMoon, showOrbits, isPaused }) {
+export function MoonModel({
+  moons,
+  planetRadiusScale = 1.0,
+  textures,
+  showMoon,
+  showOrbits,
+  isPaused,
+  moonAnglesRef,
+}) {
   if (!showMoon || !moons || moons.length === 0) return null;
 
   return (
@@ -18,24 +26,35 @@ export function MoonModel({ moons, textures, showMoon, showOrbits, isPaused }) {
           key={moon.id || idx}
           moon={moon}
           index={idx}
+          planetRadiusScale={planetRadiusScale}
           textures={textures}
           showOrbits={showOrbits}
           isPaused={isPaused}
+          moonAnglesRef={moonAnglesRef}
         />
       ))}
     </group>
   );
 }
 
-function SingleMoon({ moon, index, textures, showOrbits, isPaused }) {
+function SingleMoon({
+  moon,
+  index,
+  planetRadiusScale,
+  textures,
+  showOrbits,
+  isPaused,
+  moonAnglesRef,
+}) {
   const moonMeshRef = useRef(null);
   const angleRef = useRef(-0.58 + index * 2.1);
 
   // Map real semi-major axis (384,400 km baseline -> 3.15 scene units) with safe Earth clearance
   const orbitRadius = useMemo(() => {
     const km = moon.semi_major_axis_km ?? 384400;
-    return Math.max(2.2, 1.75 + 1.4 * Math.pow(km / 384400, 0.45));
-  }, [moon.semi_major_axis_km]);
+    const minClearance = Math.max(2.2, planetRadiusScale * 1.45 + 0.85) + index * 0.48;
+    return Math.max(minClearance, 1.75 + 1.4 * Math.pow(km / 384400, 0.45));
+  }, [moon.semi_major_axis_km, planetRadiusScale, index]);
 
   const moonRadius = useMemo(() => {
     const km = moon.radius_km ?? 1737.4;
@@ -50,7 +69,7 @@ function SingleMoon({ moon, index, textures, showOrbits, isPaused }) {
 
   const orbitPoints = useMemo(() => {
     const pts = [];
-    const segments = 128;
+    const segments = 160;
     const e = moon.eccentricity ?? 0.0549;
     for (let i = 0; i <= segments; i++) {
       const t = (i / segments) * Math.PI * 2;
@@ -64,6 +83,9 @@ function SingleMoon({ moon, index, textures, showOrbits, isPaused }) {
     if (!isPaused) {
       angleRef.current += angularSpeed * delta;
     }
+    if (moonAnglesRef?.current) {
+      moonAnglesRef.current[index] = angleRef.current;
+    }
     if (moonMeshRef.current) {
       const e = moon.eccentricity ?? 0.0549;
       const t = angleRef.current;
@@ -73,14 +95,16 @@ function SingleMoon({ moon, index, textures, showOrbits, isPaused }) {
     }
   });
 
+  const orbitColor = index === 0 ? "#38bdf8" : index === 1 ? "#22d3ee" : "#93c5fd";
+
   return (
-    <group rotation={[incRad, 0, 0]}>
+    <group rotation={[incRad, index * 0.45, 0]}>
       {showOrbits && (
         <Line
           points={orbitPoints}
-          color="#38bdf8"
+          color={orbitColor}
           transparent
-          opacity={0.22}
+          opacity={index === 0 ? 0.24 : 0.18}
           lineWidth={1}
         />
       )}
@@ -89,7 +113,7 @@ function SingleMoon({ moon, index, textures, showOrbits, isPaused }) {
         <meshStandardMaterial
           map={textures.moonColor}
           bumpMap={textures.moonBump}
-          bumpScale={0.015}
+          bumpScale={0.016}
           color={moon.color_hex || "#d4d8df"}
           roughness={0.92}
           metalness={0.02}

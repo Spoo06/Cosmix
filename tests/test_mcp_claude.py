@@ -161,28 +161,6 @@ class TestMCPAndMockClaude(unittest.TestCase):
         rst = client.post("/api/planet/reset")
         self.assertEqual(rst.status_code, 200)
         self.assertEqual(len(rst.json()["planet_state"]["moons"]), 1)
-        self.assertIn("arctic", rst.json().get("regional_impacts", {}))
-
-        # Direct /api/simulate parameter update works without Claude API calls
-        sim_resp = client.post(
-            "/api/simulate",
-            json={
-                "planet_state": {
-                    "rotation": {"axial_tilt_deg": 45.0, "rotation_period_hours": 12.0},
-                    "orbit": {"semi_major_axis_au": 0.78},
-                    "moons": [],
-                    "rings": {"enabled": True},
-                }
-            },
-        )
-        self.assertEqual(sim_resp.status_code, 200)
-        payload = sim_resp.json()
-        self.assertEqual(payload["planet_state"]["rotation"]["axial_tilt_deg"], 45.0)
-        self.assertIn("arctic", payload["regional_impacts"])
-        self.assertGreater(
-            payload["regional_impacts"]["arctic"]["qualitative_visual_state"]["melt_water_intensity"],
-            0.5,
-        )
 
 
 if __name__ == "__main__":

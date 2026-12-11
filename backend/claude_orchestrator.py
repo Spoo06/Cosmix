@@ -38,7 +38,6 @@ class ExperimentResponse(BaseModel):
     planet_state: dict[str, Any]
     physics_summary: dict[str, Any]
     consequence_report: dict[str, Any]
-    regional_impacts: dict[str, Any] = Field(default_factory=dict)
     blender_result: dict[str, Any] | None = None
     explanation: str
     uncertainties: list[str] = Field(default_factory=list)
@@ -272,7 +271,6 @@ class ClaudeOrchestrator:
             planet_state=sim_payload["planet_state"],
             physics_summary=sim_payload["physics_summary"],
             consequence_report=report,
-            regional_impacts=sim_payload.get("regional_impacts", {}),
             blender_result=blender_result,
             explanation=explanation,
             uncertainties=uncertainties,
@@ -344,7 +342,6 @@ class ClaudeOrchestrator:
             planet_state=latest_sim["planet_state"],
             physics_summary=latest_sim["physics_summary"],
             consequence_report=report,
-            regional_impacts=latest_sim.get("regional_impacts", {}),
             blender_result=blender_result,
             explanation=final_text or _format_grounded_explanation(latest_sim)[0],
             uncertainties=list(report.get("key_uncertainties", [])),

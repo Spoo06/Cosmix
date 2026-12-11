@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import re
 import threading
 from pathlib import Path
@@ -9,7 +10,6 @@ from typing import Any
 
 from blender_bridge.runner import DEFAULT_GLB_DIR, generate_planet_glb, send_live_planet_state
 from sim.engine import SimulationSnapshot, simulate_planet
-from sim.regions import compute_regional_impacts
 from sim.schemas import (
     ConsequenceReport,
     ExperimentPreset,
@@ -189,9 +189,8 @@ class PlanetSessionStore:
 
 
 def serialize_snapshot_summary(snapshot: SimulationSnapshot) -> dict[str, Any]:
-    """Return compact JSON-serializable physics metrics + validated ConsequenceReport + regional impacts."""
+    """Return compact JSON-serializable physics metrics + validated ConsequenceReport."""
     report: ConsequenceReport = snapshot.report
-    regions = compute_regional_impacts(snapshot)
     return {
         "planet_state": snapshot.planet_state.model_dump(mode="json"),
         "physics_summary": {
@@ -212,7 +211,44 @@ def serialize_snapshot_summary(snapshot: SimulationSnapshot) -> dict[str, Any]:
             "estimated_surface_temp_c": round(snapshot.energy_climate.estimated_surface_temp_c, 2),
             "climate_regime": snapshot.energy_climate.climate_regime,
             "ice_tendency": snapshot.energy_climate.ice_tendency,
+            "effective_obliquity_deg": round(snapshot.axial_tilt.effective_obliquity_deg, 2),
+            "tropic_latitude_deg": round(snapshot.axial_tilt.tropic_latitude_deg, 2),
+            "equator_annual_fraction": round(snapshot.axial_tilt.equator_annual_fraction, 4),
+            "midlat_45_annual_fraction": round(snapshot.axial_tilt.midlat_45_annual_fraction, 4),
+            "pole_annual_fraction": round(snapshot.axial_tilt.pole_annual_fraction, 4),
+            "midlat_45_summer_solstice_fraction": round(
+                snapshot.axial_tilt.midlat_45_summer_solstice_fraction, 4
+            ),
+            "midlat_45_winter_solstice_fraction": round(
+                snapshot.axial_tilt.midlat_45_winter_solstice_fraction, 4
+            ),
+            "seasonal_contrast_ratio_45": round(snapshot.axial_tilt.seasonal_contrast_ratio_45, 3)
+            if math.isfinite(snapshot.axial_tilt.seasonal_contrast_ratio_45)
+            else None,
+            "polar_day_max_duration_days": round(snapshot.axial_tilt.polar_day_max_duration_days, 1),
+            "obliquity_stability_risk": snapshot.axial_tilt.obliquity_stability_risk,
+            "relative_spin_rate": round(snapshot.rotation.relative_spin_rate, 3),
+            "circulation_regime": snapshot.rotation.circulation_regime,
+            "equatorial_velocity_m_s": round(snapshot.rotation.equatorial_velocity_m_s, 1),
+            "coriolis_by_latitude_s_inv": snapshot.rotation.coriolis_by_latitude_s_inv,
+            "multi_moon_crossing_risk": snapshot.gravity_tides.multi_moon_crossing_risk,
+            "tidal_stability_notes": list(snapshot.gravity_tides.stability_notes),
+            "moon_breakdowns": [
+                {
+                    "moon_id": mb.moon_id,
+                    "name": mb.name,
+                    "roche_limit_km": round(mb.roche_limit_km, 0),
+                    "within_roche_limit": mb.within_roche_limit,
+                    "beyond_hill_stability": mb.beyond_hill_stability,
+                }
+                for mb in snapshot.gravity_tides.moon_breakdowns
+            ],
+            "effective_luminosity_solar": round(snapshot.energy_climate.effective_luminosity_solar, 4),
+            "ring_attenuation_factor": round(snapshot.energy_climate.ring_attenuation_factor, 4),
+            "habitability_index": round(snapshot.energy_climate.habitability_index, 4),
+            "perihelion_au": round(snapshot.orbital.perihelion_au, 4),
+            "aphelion_au": round(snapshot.orbital.aphelion_au, 4),
+            "hill_sphere_radius_km": round(snapshot.orbital.hill_sphere_radius_km, 0),
         },
         "consequence_report": report.model_dump(mode="json"),
-        "regional_impacts": {k: v.model_dump(mode="json") for k, v in regions.items()},
     }
