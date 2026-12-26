@@ -1,11 +1,13 @@
-import { useEffect, useMemo, useRef } from "react";
+import { Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { Canvas, useFrame, useThree } from "@react-three/fiber";
 import { Html, OrbitControls } from "@react-three/drei";
 import * as THREE from "three";
 import { getRealPlanetaryTextures } from "../textures/planetaryTextures";
 import { getSurfaceTextures } from "../textures/surfaceTextures";
+import { loadRegionDem } from "../textures/regionDemLoader";
 import { RealisticWater } from "./RealisticWater";
 import { XRBridge } from "./XRBridge";
+import { PerfSampler } from "../utils/perfMonitor";
 import {
   AmazonBiome,
   fbm2,
@@ -37,6 +39,7 @@ const SKY_FRAGMENT = /* glsl */ `
   uniform vec3 uSunDir;
   uniform vec3 uZenithColor;
   uniform vec3 uHorizonColor;
+  uniform vec3 uSunGlowColor;
   uniform float uSolarScale;
   uniform float uCloudDensity;
   uniform float uTime;
@@ -73,21 +76,19 @@ const SKY_FRAGMENT = /* glsl */ `
   void main() {
     vec3 dir = normalize(vWorldDir);
     float h = clamp(dir.y, 0.0, 1.0);
-    vec3 sky = mix(uHorizonColor, uZenithColor, pow(h, 0.52));
+    vec3 sky = mix(uHorizonColor, uZenithColor, smoothstep(0.0, 0.72, pow(h, 0.78)));
 
-    // Mie solar aureole & crisp sun disk
     float sunDot = max(0.0, dot(dir, normalize(uSunDir)));
-    float mie = pow(sunDot, 10.0) * 0.36 + pow(sunDot, 160.0 / max(0.45, uSolarScale)) * 1.15;
-    sky += vec3(1.0, 0.90, 0.75) * mie;
+    float mie = pow(sunDot, 5.0) * 0.45 + pow(sunDot, 120.0 / max(0.45, uSolarScale)) * 1.35;
+    sky += uSunGlowColor * mie;
 
-    // Procedural atmospheric cloud layer above horizon
     if (dir.y > 0.03 && uCloudDensity > 0.02) {
       vec2 cloudUV = dir.xz / (dir.y + 0.14) * 1.35 + vec2(uTime * 0.012, uTime * 0.005);
       float c = fbmSky(cloudUV);
       float coverage = mix(0.62, 0.34, clamp(uCloudDensity, 0.0, 1.0));
       float cloudAlpha = smoothstep(coverage, coverage + 0.28, c) * smoothstep(0.03, 0.22, dir.y);
-      vec3 cloudBright = mix(vec3(0.88, 0.92, 0.97), vec3(1.0, 0.94, 0.86), pow(sunDot, 3.0));
-      vec3 cloudShadow = uHorizonColor * 0.72;
+      vec3 cloudBright = mix(vec3(0.92, 0.95, 0.99), uSunGlowColor, pow(sunDot, 2.6) * 0.55);
+      vec3 cloudShadow = uHorizonColor * 0.78;
       vec3 cloudCol = mix(cloudShadow, cloudBright, smoothstep(0.35, 0.85, c));
       sky = mix(sky, cloudCol, cloudAlpha * 0.78);
     }
@@ -98,29 +99,29 @@ const SKY_FRAGMENT = /* glsl */ `
 
 export const SURFACE_VIEWPOINTS_BY_REGION = {
   arctic: {
-    fjord: { label: "Fjord Overlook", pos: [0, 4.4, 15.5], target: [0, 1.6, -12] },
-    sea_ice: { label: "Sea-Ice Margin", pos: [4.8, 1.7, 7.2], target: [-2.5, 0.8, -10] },
+    fjord: { label: "Ice-Floe Vista", pos: [0, 3.0, 15.0], target: [0, 1.8, -28] },
+    sea_ice: { label: "Glacier Front", pos: [5.5, 2.1, -6.0], target: [0, 2.4, -38] },
     cosmos: { label: "Sky & Cosmos", pos: [-4.5, 2.4, 11.5], target: [2.0, 10.5, -24] },
   },
   indian_ocean: {
-    surface: { label: "Ocean Surface", pos: [0, 3.2, 16.0], target: [0, 0.2, -12] },
-    underwater: { label: "Underwater Reef", pos: [2.2, -2.6, 8.5], target: [0, -4.6, -6] },
-    cosmos: { label: "Sky & Cosmos", pos: [-3.5, 2.8, 12.0], target: [2.0, 11.0, -24] },
+    surface: { label: "Lagoon & Beach", pos: [14.5, 4.4, 17.5], target: [-6.0, 0.6, -14] },
+    underwater: { label: "Underwater Reef", pos: [-5.5, -1.7, 3.5], target: [-8.0, -3.1, -8] },
+    cosmos: { label: "Sky & Cosmos", pos: [2.0, 3.2, 12.0], target: [-2.0, 11.0, -24] },
   },
   himalayas: {
-    ridge: { label: "Alpine Ridge", pos: [0, 7.5, 19.0], target: [0, 4.5, -14] },
-    glacier: { label: "Glacier Valley", pos: [2.5, 3.0, 11.0], target: [0, 3.8, -16] },
-    cosmos: { label: "Sky & Cosmos", pos: [-4.0, 5.2, 14.0], target: [2.0, 13.0, -24] },
+    ridge: { label: "Gokyo Ridge", pos: [11.0, 9.5, 19.5], target: [-1.5, 4.2, -24] },
+    glacier: { label: "Khumbu Glacier", pos: [-10.0, 5.4, 12.0], target: [-8.0, 3.4, -24] },
+    cosmos: { label: "Sky & Cosmos", pos: [-4.0, 7.2, 16.0], target: [2.0, 14.0, -24] },
   },
   amazon: {
-    canopy: { label: "Canopy Overlook", pos: [0, 8.2, 17.0], target: [0, 2.6, -14] },
-    river: { label: "River Basin", pos: [1.5, 1.9, 12.0], target: [-1.0, 1.5, -14] },
-    cosmos: { label: "Sky & Cosmos", pos: [-4.5, 4.5, 13.0], target: [2.0, 12.5, -24] },
+    canopy: { label: "Sunset River", pos: [0.8, 17.5, 26.5], target: [0.0, 3.8, -34] },
+    river: { label: "River Basin", pos: [-1.5, 3.6, 14.0], target: [0.5, 1.8, -22] },
+    cosmos: { label: "Sky & Cosmos", pos: [-4.5, 5.5, 14.0], target: [2.0, 12.5, -24] },
   },
   pacific_coast: {
-    cliff: { label: "Cliff Overlook", pos: [7.5, 5.6, 14.0], target: [-4.0, 0.8, -10] },
-    shore: { label: "Tidal Shoreline", pos: [2.2, 1.8, 9.5], target: [-6.0, 0.3, -12] },
-    cosmos: { label: "Sky & Cosmos", pos: [-2.5, 3.2, 11.5], target: [2.0, 11.5, -24] },
+    cliff: { label: "Headland Cove", pos: [-11.5, 11.2, 22.5], target: [1.2, 0.5, -18] },
+    shore: { label: "Surf & Sea Arch", pos: [-2.0, 2.8, 10.0], target: [1.5, 1.0, -13] },
+    cosmos: { label: "Sky & Cosmos", pos: [-4.0, 4.2, 12.5], target: [2.0, 11.5, -24] },
   },
 };
 
@@ -131,7 +132,7 @@ export function getDefaultViewpointForRegion(regionId) {
 
 /**
  * Immersive 3D planetary surface exploration scene supporting all 5 geographical locations
- * with photorealistic PBR materials, animated water, procedural sky clouds, and WebXR AR/VR.
+ * with real DEM relief, reference-matched biomes, GLB wildlife/flora, and live FPS monitoring.
  */
 export function SurfaceEnvironment({
   planetState,
@@ -149,15 +150,20 @@ export function SurfaceEnvironment({
   const regionId = regionData.region_id || "arctic";
   const isUnderwater = regionId === "indian_ocean" && surfaceViewpoint === "underwater";
 
-  const elevRad = THREE.MathUtils.degToRad(vis.solar_elevation_deg || 24);
+  // Amazon uses low golden sunset sun angle (~9 deg) straight over the river horizon
+  const effElevDeg =
+    regionId === "amazon"
+      ? THREE.MathUtils.clamp((vis.solar_elevation_deg || 45) * 0.2, 8.5, 16.0)
+      : vis.solar_elevation_deg || 24;
+  const elevRad = THREE.MathUtils.degToRad(effElevDeg);
   const sunVec = useMemo(() => {
-    const az = -0.35;
+    const az = regionId === "amazon" ? 0.0 : -0.35;
     return new THREE.Vector3(
       Math.cos(elevRad) * Math.sin(az),
       Math.sin(elevRad),
       -Math.cos(elevRad) * Math.cos(az)
     ).normalize();
-  }, [elevRad]);
+  }, [elevRad, regionId]);
 
   return (
     <div className="cosmix-canvas-wrap">
@@ -169,18 +175,19 @@ export function SurfaceEnvironment({
             SURFACE_VIEWPOINTS_BY_REGION[regionId]?.[surfaceViewpoint] ||
             Object.values(SURFACE_VIEWPOINTS_BY_REGION[regionId] || SURFACE_VIEWPOINTS_BY_REGION.arctic)[0]
           ).pos,
-          fov: 52,
+          fov: 50,
           near: 0.1,
-          far: 280,
+          far: 300,
         }}
         gl={{
           alpha: true,
           antialias: true,
           toneMapping: THREE.ACESFilmicToneMapping,
-          toneMappingExposure: 1.05,
+          toneMappingExposure: 1.04,
         }}
       >
         <XRBridge onXRReady={onXRReady} onXRStateChange={onXRStateChange} />
+        <PerfSampler />
 
         <BiomeSkyAndLighting
           regionId={regionId}
@@ -207,31 +214,41 @@ export function SurfaceEnvironment({
               isPaused={isPaused}
               surfaceTextures={surfaceTextures}
             />
-            <ArcticWildlife iceCover={vis.ice_cover_fraction} isPaused={isPaused} visible={showWildlife} />
+            <Suspense fallback={null}>
+              <ArcticWildlife iceCover={vis.ice_cover_fraction} isPaused={isPaused} visible={showWildlife} />
+            </Suspense>
           </>
         )}
         {regionId === "indian_ocean" && (
           <>
             <IndianOceanBiome vis={vis} isPaused={isPaused} surfaceTextures={surfaceTextures} />
-            <IndianOceanWildlife coralVitality={vis.coral_vitality} isPaused={isPaused} visible={showWildlife} />
+            <Suspense fallback={null}>
+              <IndianOceanWildlife coralVitality={vis.coral_vitality} isPaused={isPaused} visible={showWildlife} />
+            </Suspense>
           </>
         )}
         {regionId === "himalayas" && (
           <>
             <HimalayasBiome vis={vis} isPaused={isPaused} surfaceTextures={surfaceTextures} />
-            <HimalayasWildlife isPaused={isPaused} visible={showWildlife} />
+            <Suspense fallback={null}>
+              <HimalayasWildlife isPaused={isPaused} visible={showWildlife} />
+            </Suspense>
           </>
         )}
         {regionId === "amazon" && (
           <>
             <AmazonBiome vis={vis} isPaused={isPaused} surfaceTextures={surfaceTextures} />
-            <AmazonWildlife vegetationHealth={vis.vegetation_health} isPaused={isPaused} visible={showWildlife} />
+            <Suspense fallback={null}>
+              <AmazonWildlife vegetationHealth={vis.vegetation_health} isPaused={isPaused} visible={showWildlife} />
+            </Suspense>
           </>
         )}
         {regionId === "pacific_coast" && (
           <>
             <PacificCoastBiome vis={vis} isPaused={isPaused} surfaceTextures={surfaceTextures} />
-            <PacificCoastWildlife isPaused={isPaused} visible={showWildlife} />
+            <Suspense fallback={null}>
+              <PacificCoastWildlife isPaused={isPaused} visible={showWildlife} />
+            </Suspense>
           </>
         )}
 
@@ -266,20 +283,19 @@ function BiomeSkyAndLighting({
   arMode,
 }) {
   const { gl, scene } = useThree();
-  const sunPos = sunVec.clone().multiplyScalar(86);
+  const sunPos = sunVec.clone().multiplyScalar(92);
 
   const skyPalette = useMemo(() => {
     const palettes = {
-      arctic: { zenith: "#0b2548", horizon: "#5b8fb9", fog: "#3f6385" },
-      indian_ocean: { zenith: "#0c4a6e", horizon: "#7dd3fc", fog: "#38a3d8" },
-      himalayas: { zenith: "#071a38", horizon: "#7ea6cc", fog: "#547799" },
-      amazon: { zenith: "#14495c", horizon: "#84d9a6", fog: "#4a786b" },
-      pacific_coast: { zenith: "#0e2c4f", horizon: "#89b2d9", fog: "#4f7496" },
+      arctic: { zenith: "#78a6cc", horizon: "#dfecf5", fog: "#cfe2ef", sunGlow: "#fff7e6", lightCol: "#fffaf0" },
+      indian_ocean: { zenith: "#1b74bc", horizon: "#cbe9fa", fog: "#a5d8f2", sunGlow: "#fff4d6", lightCol: "#fff5e0" },
+      himalayas: { zenith: "#0d3678", horizon: "#9ec2ea", fog: "#5e83b8", sunGlow: "#fff5df", lightCol: "#fff8eb" },
+      amazon: { zenith: "#5c605c", horizon: "#f7a236", fog: "#dc8a38", sunGlow: "#ffcc70", lightCol: "#ffd291" },
+      pacific_coast: { zenith: "#366fa8", horizon: "#c7dfef", fog: "#9db9ce", sunGlow: "#fff5e0", lightCol: "#fff6e5" },
     };
     return palettes[regionId] || palettes.arctic;
   }, [regionId]);
 
-  // Build PMREM environment map from sky palette so water & glacial ice reflect the real sky
   useEffect(() => {
     const pmrem = new THREE.PMREMGenerator(gl);
     const envScene = new THREE.Scene();
@@ -295,8 +311,8 @@ function BiomeSkyAndLighting({
     envScene.add(upper);
 
     const sunBounce = new THREE.Mesh(
-      new THREE.SphereGeometry(2.5, 12, 12),
-      new THREE.MeshBasicMaterial({ color: new THREE.Color(4.0, 3.6, 3.0) })
+      new THREE.SphereGeometry(2.8, 12, 12),
+      new THREE.MeshBasicMaterial({ color: new THREE.Color(skyPalette.sunGlow).multiplyScalar(3.4) })
     );
     sunBounce.position.copy(sunVec).multiplyScalar(15);
     envScene.add(sunBounce);
@@ -316,12 +332,13 @@ function BiomeSkyAndLighting({
     const zenith = new THREE.Color(skyPalette.zenith);
     const horizon = new THREE.Color(skyPalette.horizon).lerp(
       new THREE.Color("#b4a89a"),
-      warmShift * 0.28
+      warmShift * 0.22
     );
     return {
       uSunDir: { value: sunVec },
       uZenithColor: { value: zenith },
       uHorizonColor: { value: horizon },
+      uSunGlowColor: { value: new THREE.Color(skyPalette.sunGlow) },
       uSolarScale: { value: vis.solar_apparent_scale },
       uCloudDensity: { value: vis.cloud_density ?? 0.45 },
       uTime: { value: 0 },
@@ -335,7 +352,9 @@ function BiomeSkyAndLighting({
   });
 
   const fogColor = isUnderwater ? "#073b56" : skyPalette.fog;
-  const fogDensity = isUnderwater ? 0.032 : 0.0075 + vis.cloud_density * 0.005;
+  const fogDensity = isUnderwater
+    ? 0.03
+    : (regionId === "pacific_coast" ? 0.0086 : 0.0068) + vis.cloud_density * 0.0036;
   const rings = planetState.rings;
   const moons = planetState.moons || [];
 
@@ -345,7 +364,7 @@ function BiomeSkyAndLighting({
 
       {!arMode && (
         <mesh>
-          <sphereGeometry args={[130, 48, 32]} />
+          <sphereGeometry args={[140, 48, 32]} />
           <shaderMaterial
             vertexShader={SKY_VERTEX}
             fragmentShader={SKY_FRAGMENT}
@@ -358,31 +377,40 @@ function BiomeSkyAndLighting({
 
       <directionalLight
         position={sunPos.toArray()}
-        intensity={2.8 + vis.solar_apparent_scale * 0.65}
-        color="#fff6e3"
+        intensity={(regionId === "indian_ocean" ? 2.15 : 2.85) + vis.solar_apparent_scale * 0.55}
+        color={skyPalette.lightCol}
         castShadow
         shadow-mapSize-width={2048}
         shadow-mapSize-height={2048}
         shadow-camera-near={10}
-        shadow-camera-far={190}
-        shadow-camera-left={-50}
-        shadow-camera-right={50}
-        shadow-camera-top={50}
-        shadow-camera-bottom={-50}
+        shadow-camera-far={200}
+        shadow-camera-left={-55}
+        shadow-camera-right={55}
+        shadow-camera-top={55}
+        shadow-camera-bottom={-55}
         shadow-bias={-0.0003}
       />
-      <ambientLight intensity={isUnderwater ? 0.45 : 0.32} color={isUnderwater ? "#38bdf8" : "#8ab4d8"} />
-      <hemisphereLight args={["#7db2db", "#1e293b", 0.42]} />
+      <ambientLight
+        intensity={isUnderwater ? 0.46 : regionId === "amazon" ? 0.68 : 0.4}
+        color={isUnderwater ? "#38bdf8" : regionId === "amazon" ? "#fde68a" : "#93c5fd"}
+      />
+      <hemisphereLight
+        args={[
+          skyPalette.horizon,
+          regionId === "amazon" ? "#2d5a27" : "#1e293b",
+          regionId === "amazon" ? 0.78 : 0.48,
+        ]}
+      />
 
       <mesh position={sunPos.toArray()}>
-        <sphereGeometry args={[2.4 * vis.solar_apparent_scale, 24, 24]} />
-        <meshBasicMaterial color="#fffbe6" />
+        <sphereGeometry args={[2.7 * vis.solar_apparent_scale, 24, 24]} />
+        <meshBasicMaterial color={skyPalette.sunGlow} />
       </mesh>
 
       {moons.map((moon, idx) => {
-        const angle = 0.42 + idx * 0.55;
-        const elev = 0.34 + (idx % 2) * 0.16;
-        const dist = 76;
+        const angle = 0.46 + idx * 0.55;
+        const elev = 0.36 + (idx % 2) * 0.16;
+        const dist = 78;
         const mx = Math.sin(angle) * Math.cos(elev) * dist;
         const my = Math.sin(elev) * dist;
         const mz = -Math.cos(angle) * Math.cos(elev) * dist;
@@ -392,10 +420,11 @@ function BiomeSkyAndLighting({
             <sphereGeometry args={[radius, 40, 40]} />
             <meshStandardMaterial
               map={textures.moonColor}
+              normalMap={textures.moonNormal}
               bumpMap={textures.moonBump}
               bumpScale={0.08}
               color={moon.color_hex || "#d8dee9"}
-              roughness={0.9}
+              roughness={0.92}
             />
           </mesh>
         );
@@ -425,10 +454,28 @@ function BiomeSkyAndLighting({
   );
 }
 
+/**
+ * Svalbard-inspired Arctic coastline using real ArcticDEM (Kongsfjorden, 1–792 m)
+ * with sharp black-and-white snow-streaked coastal mountains behind a calving glacier wall.
+ */
 function ArcticTerrain({ iceCover, meltIntensity, surfaceTextures }) {
+  const [dem, setDem] = useState(null);
+
+  useEffect(() => {
+    let active = true;
+    loadRegionDem("arctic")
+      .then((d) => {
+        if (active) setDem(d);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
+
   const geometry = useMemo(() => {
-    const size = 160;
-    const segs = 176;
+    const size = 185;
+    const segs = 160;
     const geo = new THREE.PlaneGeometry(size, size, segs, segs);
     geo.rotateX(-Math.PI / 2);
 
@@ -436,50 +483,41 @@ function ArcticTerrain({ iceCover, meltIntensity, surfaceTextures }) {
     for (let i = 0; i < pos.count; i++) {
       const x = pos.getX(i);
       const z = pos.getZ(i);
+      const u = (x + size * 0.5) / size;
+      const v = (z + size * 0.5) / size;
 
-      const fjordChannel =
-        Math.exp(-Math.pow(x / 16.5, 2)) * (z < 18 ? 1.0 : Math.exp(-Math.pow((z - 18) / 10, 2)));
-      const sideWalls = Math.pow(Math.min(1, Math.abs(x) / 36), 1.45) * 15.2;
-      const backMassif = z < -14 ? Math.pow(Math.min(1, (-z - 14) / 42), 1.35) * 11.5 : 0;
-
-      const ridges = ridgeMultifractal(x * 0.042 + 1.3, z * 0.042 - 0.8, 4) * 12.2;
-      const detail = (fbm2(x * 0.16, z * 0.16, 4) - 0.5) * 3.1;
-
-      let y =
-        sideWalls +
-        backMassif +
-        ridges * (0.35 + 0.65 * Math.min(1, Math.abs(x) / 28)) +
-        detail -
-        fjordChannel * 13.5;
-      if (z > 10 && Math.abs(x) < 12) {
-        y = Math.max(-0.8, y * 0.45 + 0.8);
+      let demNorm = 0;
+      if (dem) {
+        const raw = dem.sample(u, v);
+        demNorm = (raw - dem.minElev) / Math.max(1, dem.maxElev - dem.minElev);
       }
+
+      // Open Arctic sea across z > -36; sweeping Svalbard mountain coastline for z <= -36
+      const coastRamp = THREE.MathUtils.clamp((-z - 34) / 28, 0, 1);
+      const peakShape = ridgeMultifractal(x * 0.036 + 1.4, z * 0.036 - 0.9, 5) * 26.0 + demNorm * 10.0;
+      const sideFlanks = Math.pow(THREE.MathUtils.clamp((Math.abs(x) - 52) / 38, 0, 1), 1.4) * 14.0 * THREE.MathUtils.clamp((-z + 10) / 45, 0, 1);
+      const y = coastRamp > 0 ? Math.pow(coastRamp, 0.8) * peakShape + sideFlanks - 0.6 : sideFlanks - 3.5;
       pos.setY(i, y);
     }
 
-    // Slope-aware snow/ice accumulation using real vertex normals
     geo.computeVertexNormals();
     const norm = geo.attributes.normal;
     const colors = new Float32Array(pos.count * 3);
 
-    const rockDark = new THREE.Color("#232b36");
-    const tundraWet = new THREE.Color("#445050");
-    const glacierBlue = new THREE.Color("#7ec2df");
-    const snowWhite = new THREE.Color("#edf5fc");
+    const basalt = new THREE.Color("#11161d");
+    const tundra = new THREE.Color("#3b444b");
+    const snowWhite = new THREE.Color("#f6faff");
     const c = new THREE.Color();
 
     for (let i = 0; i < pos.count; i++) {
       const y = pos.getY(i);
       const ny = norm.getY(i);
-      const slopeFactor = THREE.MathUtils.smoothstep(ny, 0.38, 0.76);
-      const snowLine = -0.5 + meltIntensity * 7.2;
-      const rawSnow = THREE.MathUtils.clamp((y - snowLine) / 2.6 + (iceCover - 0.5) * 0.7, 0, 1);
-      const snowFactor = rawSnow * (0.2 + 0.8 * slopeFactor);
-      const glacierTint = y > 0.2 && y < snowLine + 2.8 && slopeFactor > 0.35 ? 0.36 * iceCover : 0.0;
+      const slopeSnow = THREE.MathUtils.smoothstep(ny, 0.66, 0.86);
+      const snowLine = -0.2 + meltIntensity * 6.5;
+      const snowAmt = THREE.MathUtils.clamp(((y - snowLine) / 2.6) * (0.04 + 0.96 * slopeSnow) * (0.35 + 0.65 * iceCover), 0, 1);
 
-      c.copy(rockDark).lerp(tundraWet, meltIntensity * 0.65);
-      c.lerp(glacierBlue, glacierTint);
-      c.lerp(snowWhite, snowFactor);
+      c.copy(basalt).lerp(tundra, meltIntensity * 0.55);
+      c.lerp(snowWhite, snowAmt);
 
       colors[i * 3] = c.r;
       colors[i * 3 + 1] = c.g;
@@ -488,7 +526,13 @@ function ArcticTerrain({ iceCover, meltIntensity, surfaceTextures }) {
 
     geo.setAttribute("color", new THREE.BufferAttribute(colors, 3));
     return geo;
-  }, [iceCover, meltIntensity]);
+  }, [dem, iceCover, meltIntensity]);
+
+  useEffect(() => {
+    return () => {
+      geometry.dispose();
+    };
+  }, [geometry]);
 
   return (
     <mesh geometry={geometry} receiveShadow castShadow>
@@ -497,35 +541,29 @@ function ArcticTerrain({ iceCover, meltIntensity, surfaceTextures }) {
         normalMap={surfaceTextures.rockNormal}
         normalScale={new THREE.Vector2(1.1, 1.1)}
         roughnessMap={surfaceTextures.rockRoughness}
-        roughness={0.84 - iceCover * 0.16}
+        roughness={0.84 - iceCover * 0.14}
         metalness={0.04}
       />
     </mesh>
   );
 }
 
-/**
- * Irregular fractured sea-ice floe geometry (replaces flat 6-sided cylinders).
- */
-function createSeaIceFloeGeo() {
-  const g = new THREE.CylinderGeometry(1.0, 1.12, 0.28, 18, 2);
+function createSeaIceFloeGeo(seed = 1.0) {
+  const g = new THREE.CylinderGeometry(1.0, 1.16, 0.34, 16, 2);
   const pos = g.attributes.position;
   for (let i = 0; i < pos.count; i++) {
     const x = pos.getX(i);
     const y = pos.getY(i);
     const z = pos.getZ(i);
     const ang = Math.atan2(z, x);
-    const edgeNoise = 0.72 + fbm2(Math.cos(ang) * 2.2 + 4.1, Math.sin(ang) * 2.2 - 1.3, 3) * 0.56;
-    const topBump = y > 0 ? (fbm2(x * 3.1, z * 3.1, 3) - 0.5) * 0.12 : 0;
+    const edgeNoise = 0.68 + fbm2(Math.cos(ang) * 2.4 + seed, Math.sin(ang) * 2.4 - seed, 3) * 0.64;
+    const topBump = y > 0 ? (fbm2(x * 3.1 + seed, z * 3.1, 3) - 0.45) * 0.2 : 0;
     pos.setXYZ(i, x * edgeNoise, y + topBump, z * edgeNoise);
   }
   g.computeVertexNormals();
   return g;
 }
 
-/**
- * Sculpted fractured glacial iceberg geometry (replaces cartoon dodecahedrons).
- */
 function createGlacialIcebergGeo(seed = 1.0) {
   const g = new THREE.IcosahedronGeometry(1.0, 3);
   const pos = g.attributes.position;
@@ -533,20 +571,38 @@ function createGlacialIcebergGeo(seed = 1.0) {
     const x = pos.getX(i);
     const y = pos.getY(i);
     const z = pos.getZ(i);
-    const ridge = ridge2(x * 1.6 + seed, z * 1.6 - seed);
+    const ridge = ridge2(x * 1.7 + seed, z * 1.7 - seed);
     const crag = fbm2(x * 2.8 + y * 1.5, z * 2.8, 3);
-    const yFlatten = y > 0.35 ? 0.35 + (y - 0.35) * 0.45 : y;
-    const scale = 0.65 + ridge * 0.55 + crag * 0.25;
-    pos.setXYZ(i, x * scale, yFlatten * (0.8 + ridge * 0.5), z * scale);
+    const yClamp = y > 0.3 ? 0.3 + (y - 0.3) * 0.45 : y;
+    const scale = 0.64 + ridge * 0.58 + crag * 0.26;
+    pos.setXYZ(i, x * scale, yClamp * (0.85 + ridge * 0.55), z * scale);
   }
   g.computeVertexNormals();
   return g;
 }
 
+/**
+ * Vast icy Arctic sea with 155+ irregular fractured floes, translucent turquoise
+ * waterline ice shelves, sculpted icebergs, and a continuous distant calving glacier wall.
+ */
 function ArcticOceanAndSeaIce({ iceCover, tidalSwell, windIntensity, isPaused, surfaceTextures }) {
   const floesRef = useRef(null);
+  const skirtsRef = useRef(null);
 
-  const floeGeo = useMemo(() => createSeaIceFloeGeo(), []);
+  const floeGeo = useMemo(() => createSeaIceFloeGeo(2.3), []);
+  const glacierWallGeo = useMemo(() => {
+    const g = new THREE.BoxGeometry(115, 4.8, 6.0, 64, 4, 2);
+    const pos = g.attributes.position;
+    for (let i = 0; i < pos.count; i++) {
+      const x = pos.getX(i);
+      const y = pos.getY(i);
+      const z = pos.getZ(i);
+      const crag = (ridge2(x * 0.14, y * 0.4) - 0.4) * 1.8;
+      pos.setXYZ(i, x, y + (y > 0 ? crag * 0.35 : 0), z + (z > 0 ? crag : 0));
+    }
+    g.computeVertexNormals();
+    return g;
+  }, []);
   const icebergGeos = useMemo(
     () => [createGlacialIcebergGeo(1.7), createGlacialIcebergGeo(4.3), createGlacialIcebergGeo(8.1)],
     []
@@ -554,58 +610,87 @@ function ArcticOceanAndSeaIce({ iceCover, tidalSwell, windIntensity, isPaused, s
 
   const floeTransforms = useMemo(() => {
     const list = [];
-    for (let i = 0; i < 72; i++) {
-      const rx = (hash2(i * 1.7, 3.1) - 0.5) * 26;
-      const rz = -44 + hash2(9.2, i * 2.3) * 54;
-      const sx = 0.7 + hash2(i, 11.4) * 2.8;
-      const sz = 0.7 + hash2(4.5, i) * 2.6;
-      const sy = 0.65 + hash2(i, i * 0.5) * 0.9;
+    for (let i = 0; i < 160; i++) {
+      const rx = (hash2(i * 1.73, 3.17) - 0.5) * 58;
+      const rz = -35 + Math.pow(hash2(9.21, i * 2.33), 1.1) * 48;
+      const sx = 0.55 + hash2(i, 11.4) * 2.4;
+      const sz = 0.55 + hash2(4.5, i) * 2.2;
+      const sy = 0.65 + hash2(i, i * 0.5) * 1.45;
       const rot = hash2(i * 3.3, 1.9) * Math.PI * 2;
-      list.push({ x: rx, z: rz, sx, sy, sz, rot, phase: i * 0.7 });
+      list.push({ x: rx, z: rz, sx, sy, sz, rot, phase: i * 0.65 });
     }
     return list;
   }, []);
 
   const activeFloeCount = Math.round(floeTransforms.length * THREE.MathUtils.clamp(iceCover, 0.04, 1.0));
+  const floeArgs = useMemo(() => [floeGeo, null, floeTransforms.length], [floeGeo, floeTransforms.length]);
   const dummy = useMemo(() => new THREE.Object3D(), []);
 
   useEffect(() => {
-    if (!floesRef.current) return;
-    floesRef.current.count = activeFloeCount;
-    for (let i = 0; i < activeFloeCount; i++) {
-      const f = floeTransforms[i];
+    const updateMatrices = (time = 0, bobAmp = 0) => {
+      if (!floesRef.current || !skirtsRef.current) return;
+      floesRef.current.count = activeFloeCount;
+      skirtsRef.current.count = activeFloeCount;
       const shrink = 0.45 + 0.65 * iceCover;
-      dummy.position.set(f.x, 0.02, f.z);
-      dummy.rotation.set(0, f.rot, 0);
-      dummy.scale.set(f.sx * shrink, f.sy, f.sz * shrink);
-      dummy.updateMatrix();
-      floesRef.current.setMatrixAt(i, dummy.matrix);
-    }
-    floesRef.current.instanceMatrix.needsUpdate = true;
+
+      for (let i = 0; i < activeFloeCount; i++) {
+        const f = floeTransforms[i];
+        const bob = Math.sin(time * 1.1 + f.phase) * bobAmp;
+        dummy.position.set(f.x, 0.04 + bob, f.z);
+        dummy.rotation.set(bob * 0.18, f.rot, -bob * 0.14);
+        dummy.scale.set(f.sx * shrink, f.sy, f.sz * shrink);
+        dummy.updateMatrix();
+        floesRef.current.setMatrixAt(i, dummy.matrix);
+
+        // Submerged translucent turquoise ice shelf just beneath each floe
+        dummy.position.set(f.x, -0.09 + bob, f.z);
+        dummy.scale.set(f.sx * shrink * 1.14, f.sy * 0.72, f.sz * shrink * 1.14);
+        dummy.updateMatrix();
+        skirtsRef.current.setMatrixAt(i, dummy.matrix);
+      }
+      floesRef.current.instanceMatrix.needsUpdate = true;
+      skirtsRef.current.instanceMatrix.needsUpdate = true;
+    };
+
+    updateMatrices(0, 0);
   }, [activeFloeCount, iceCover, floeTransforms, dummy]);
 
+  useEffect(() => {
+    return () => {
+      floeGeo.dispose();
+      glacierWallGeo.dispose();
+      icebergGeos.forEach((g) => g.dispose());
+    };
+  }, [floeGeo, glacierWallGeo, icebergGeos]);
+
   useFrame(({ clock }) => {
-    if (isPaused || !floesRef.current) return;
+    if (isPaused || !floesRef.current || !skirtsRef.current) return;
     const t = clock.getElapsedTime();
-    const swell = 0.045 * tidalSwell * (0.7 + 0.6 * windIntensity);
+    const swell = 0.04 * tidalSwell * (0.7 + 0.6 * windIntensity);
+    const shrink = 0.45 + 0.65 * iceCover;
     for (let i = 0; i < activeFloeCount; i++) {
       const f = floeTransforms[i];
-      const shrink = 0.45 + 0.65 * iceCover;
-      const bob = Math.sin(t * 1.1 + f.phase) * swell * 1.15;
-      dummy.position.set(f.x, 0.02 + bob, f.z);
-      dummy.rotation.set(bob * 0.22, f.rot, -bob * 0.18);
+      const bob = Math.sin(t * 1.1 + f.phase) * swell * 1.1;
+      dummy.position.set(f.x, 0.04 + bob, f.z);
+      dummy.rotation.set(bob * 0.18, f.rot, -bob * 0.14);
       dummy.scale.set(f.sx * shrink, f.sy, f.sz * shrink);
       dummy.updateMatrix();
       floesRef.current.setMatrixAt(i, dummy.matrix);
+
+      dummy.position.set(f.x, -0.09 + bob, f.z);
+      dummy.scale.set(f.sx * shrink * 1.14, f.sy * 0.72, f.sz * shrink * 1.14);
+      dummy.updateMatrix();
+      skirtsRef.current.setMatrixAt(i, dummy.matrix);
     }
     floesRef.current.instanceMatrix.needsUpdate = true;
+    skirtsRef.current.instanceMatrix.needsUpdate = true;
   });
 
   const icebergs = useMemo(
     () => [
-      { pos: [-5.5, 0.55, -14], scale: [2.7, 1.65, 2.3], rot: 0.4 },
-      { pos: [6.8, 0.85, -22], scale: [3.3, 2.25, 2.8], rot: 1.2 },
-      { pos: [-2.2, 0.45, -28], scale: [2.2, 1.35, 1.9], rot: 2.1 },
+      { pos: [-5.8, 0.45, -8.5], scale: [2.4, 1.4, 2.0], rot: 0.4 },
+      { pos: [6.5, 0.65, -14.0], scale: [3.0, 1.9, 2.4], rot: 1.2 },
+      { pos: [-2.0, 0.55, -22.0], scale: [2.6, 1.6, 2.1], rot: 2.1 },
     ],
     []
   );
@@ -614,23 +699,36 @@ function ArcticOceanAndSeaIce({ iceCover, tidalSwell, windIntensity, isPaused, s
     <group>
       <RealisticWater
         waterNormal={surfaceTextures.waterNormal}
-        size={150}
+        size={185}
         segments={96}
         baseY={0}
-        color="#071f36"
-        opacity={0.94}
+        color="#083b54"
+        opacity={0.92}
         roughness={0.07}
         swellScale={tidalSwell}
         windIntensity={windIntensity}
         isPaused={isPaused}
       />
 
-      <instancedMesh ref={floesRef} args={[floeGeo, null, floeTransforms.length]} receiveShadow castShadow>
+      {/* Submerged glowing turquoise ice skirts */}
+      <instancedMesh ref={skirtsRef} args={floeArgs} frustumCulled={false}>
         <meshStandardMaterial
-          color="#e2eff8"
+          color="#2dd4bf"
+          emissive="#0e7490"
+          emissiveIntensity={0.45}
+          transparent
+          opacity={0.55}
+          roughness={0.3}
+        />
+      </instancedMesh>
+
+      {/* Surface jagged snow-white ice floes */}
+      <instancedMesh ref={floesRef} args={floeArgs} frustumCulled={false} receiveShadow castShadow>
+        <meshStandardMaterial
+          color="#edf5fb"
           normalMap={surfaceTextures.iceNormal}
-          normalScale={new THREE.Vector2(0.75, 0.75)}
-          roughness={0.58}
+          normalScale={new THREE.Vector2(0.85, 0.85)}
+          roughness={0.54}
           metalness={0.02}
         />
       </instancedMesh>
@@ -647,34 +745,34 @@ function ArcticOceanAndSeaIce({ iceCover, tidalSwell, windIntensity, isPaused, s
             receiveShadow
           >
             <meshPhysicalMaterial
-              color="#7dd3fc"
+              color="#d6eefc"
+              emissive="#0c4a6e"
+              emissiveIntensity={0.14}
               normalMap={surfaceTextures.iceNormal}
               normalScale={new THREE.Vector2(0.95, 0.95)}
               roughness={0.32}
-              metalness={0.02}
-              clearcoat={0.55}
-              clearcoatRoughness={0.2}
+              clearcoat={0.5}
             />
           </mesh>
         ))}
 
-      {/* Calving Arctic glacier wall at the head of the fjord */}
-      {iceCover > 0.25 && (
+      {/* Continuous distant calving glacier wall across the fjord coastline */}
+      {iceCover > 0.2 && (
         <mesh
-          geometry={icebergGeos[0]}
-          position={[0, 2.2 * iceCover, -38]}
-          scale={[18, 4.4 * iceCover, 4.5]}
+          geometry={glacierWallGeo}
+          position={[0, 1.5 * iceCover, -38]}
+          scale={[1, iceCover, 1]}
           castShadow
           receiveShadow
         >
           <meshPhysicalMaterial
-            color="#38bdf8"
-            emissive="#0c4a6e"
-            emissiveIntensity={0.22}
+            color="#e2f2fc"
+            emissive="#0284c7"
+            emissiveIntensity={0.16}
             normalMap={surfaceTextures.iceNormal}
-            normalScale={new THREE.Vector2(1.2, 1.2)}
-            roughness={0.28}
-            clearcoat={0.6}
+            normalScale={new THREE.Vector2(1.1, 1.1)}
+            roughness={0.36}
+            clearcoat={0.45}
           />
         </mesh>
       )}
@@ -684,13 +782,13 @@ function ArcticOceanAndSeaIce({ iceCover, tidalSwell, windIntensity, isPaused, s
 
 function AtmosphericParticles({ regionId, isUnderwater, windIntensity, iceCover, isPaused }) {
   const ptsRef = useRef(null);
-  const count = 380;
+  const count = 280;
 
   const positions = useMemo(() => {
     const arr = new Float32Array(count * 3);
     for (let i = 0; i < count; i++) {
       arr[i * 3] = (hash2(i * 1.1, 2.2) - 0.5) * 44;
-      arr[i * 3 + 1] = isUnderwater ? -7 + hash2(3.3, i * 1.7) * 6.5 : hash2(3.3, i * 1.7) * 14;
+      arr[i * 3 + 1] = isUnderwater ? -5 + hash2(3.3, i * 1.7) * 4.5 : hash2(3.3, i * 1.7) * 14;
       arr[i * 3 + 2] = (hash2(i * 2.9, 5.5) - 0.5) * 44;
     }
     return arr;
@@ -699,13 +797,13 @@ function AtmosphericParticles({ regionId, isUnderwater, windIntensity, iceCover,
   useFrame((_, delta) => {
     if (isPaused || !ptsRef.current) return;
     const attr = ptsRef.current.geometry.attributes.position;
-    const vx = (isUnderwater ? 0.6 : 1.5 + windIntensity * 8.0) * delta;
-    const vy = (isUnderwater ? 0.8 : -(0.4 + windIntensity * 0.9)) * delta;
+    const vx = (isUnderwater ? 0.5 : 1.4 + windIntensity * 6.5) * delta;
+    const vy = (isUnderwater ? 0.7 : -(0.35 + windIntensity * 0.75)) * delta;
     for (let i = 0; i < count; i++) {
       let x = attr.getX(i) + vx;
       let y = attr.getY(i) + vy;
       if (x > 22) x = -22;
-      if (isUnderwater && y > -0.3) y = -7.0;
+      if (isUnderwater && y > -0.25) y = -5.0;
       if (!isUnderwater && y < 0.1) y = 14.0;
       attr.setXY(i, x, y);
     }
@@ -715,7 +813,7 @@ function AtmosphericParticles({ regionId, isUnderwater, windIntensity, iceCover,
   const color = isUnderwater
     ? "#bae6fd"
     : regionId === "amazon"
-      ? "#bbf7d0"
+      ? "#fde68a"
       : iceCover > 0.35
         ? "#f0f9ff"
         : "#cbd5e1";
@@ -725,7 +823,7 @@ function AtmosphericParticles({ regionId, isUnderwater, windIntensity, iceCover,
       <bufferGeometry>
         <bufferAttribute attach="attributes-position" count={count} array={positions} itemSize={3} />
       </bufferGeometry>
-      <pointsMaterial size={0.11} color={color} transparent opacity={0.42} depthWrite={false} />
+      <pointsMaterial size={0.09} color={color} transparent opacity={0.34} depthWrite={false} />
     </points>
   );
 }
@@ -744,37 +842,37 @@ function InWorldAnnotations({ regionData, vis, planetState }) {
       body: `Ice cover ~${Math.round(vis.ice_cover_fraction * 100)}% · Tides ${tideM ? tideM.simulated_value.toFixed(2) : "1.00"}×`,
     },
     indian_ocean: {
-      pos: [0, -2.1, -6],
-      title: "Coral Reef Vitality · Visual Model",
+      pos: [-6, 1.1, -9],
+      title: "Coral Reef & Lagoon · Visual Model",
       body: `Vitality ~${Math.round((vis.coral_vitality ?? 0.9) * 100)}% · Swell ${vis.tidal_swell_scale.toFixed(2)}×`,
     },
     himalayas: {
-      pos: [0, 6.4, -12],
-      title: "Alpine Snowline · Lapse Model",
+      pos: [7, 2.8, -6],
+      title: "Glacial Lakes & Khumbu · DEM Model",
       body: `Glacier/snow cover ~${Math.round(vis.ice_cover_fraction * 100)}%`,
     },
     amazon: {
-      pos: [0, 4.6, -10],
+      pos: [0, 4.6, -12],
       title: "Rainforest Canopy · Speculative",
       body: `Canopy index ~${Math.round((vis.vegetation_health ?? 0.85) * 100)}%`,
     },
     pacific_coast: {
-      pos: [-3, 1.4, -8],
-      title: "Tidal Shoreline · Visual Model",
+      pos: [1.5, 2.6, -11],
+      title: "Tidal Shoreline · DEM Model",
       body: `Level offset ${(vis.sea_level_offset_m ?? 0) >= 0 ? "+" : ""}${(vis.sea_level_offset_m ?? 0).toFixed(2)} m · Tides ${tideM ? tideM.simulated_value.toFixed(2) : "1.00"}×`,
     },
   }[regionData.region_id || "arctic"];
 
   return (
     <group>
-      <Html position={badgeByRegion.pos} center distanceFactor={24}>
+      <Html position={badgeByRegion.pos} center distanceFactor={24} zIndexRange={[2, 0]}>
         <div className="cosmix-surface-tag">
           <div className="cosmix-surface-tag-title">{badgeByRegion.title}</div>
           <div className="cosmix-surface-tag-body">{badgeByRegion.body}</div>
         </div>
       </Html>
 
-      <Html position={[-10, 5.2, -16]} center distanceFactor={26}>
+      <Html position={[-10, 5.2, -16]} center distanceFactor={26} zIndexRange={[2, 0]}>
         <div className="cosmix-surface-tag">
           <div className="cosmix-surface-tag-title">{regionData.name} Temp (1D Model)</div>
           <div className="cosmix-surface-tag-body">
@@ -785,7 +883,7 @@ function InWorldAnnotations({ regionData, vis, planetState }) {
         </div>
       </Html>
 
-      <Html position={[6, 8.5, -24]} center distanceFactor={28}>
+      <Html position={[6, 8.5, -24]} center distanceFactor={28} zIndexRange={[2, 0]}>
         <div className="cosmix-surface-tag">
           <div className="cosmix-surface-tag-title">Sky & Planetary Context</div>
           <div className="cosmix-surface-tag-body">
@@ -840,7 +938,7 @@ function SurfaceCameraController({ regionId, viewpointKey, allowUnderwater }) {
       zoomSpeed={0.75}
       panSpeed={0.6}
       minDistance={2.0}
-      maxDistance={32.0}
+      maxDistance={38.0}
       maxPolarAngle={allowUnderwater ? Math.PI * 0.92 : Math.PI * 0.485}
       onStart={() => {
         trRef.current.active = false;

@@ -150,6 +150,8 @@ export function EarthModel({
 }) {
   const spinGroupRef = useRef(null);
   const cloudsRef = useRef(null);
+  const farMeshRef = useRef(null);
+  const nearMeshRef = useRef(null);
 
   const sunDir = useMemo(
     () => new THREE.Vector3(...SUN_POSITION).normalize(),
@@ -162,6 +164,9 @@ export function EarthModel({
     uIceShift: { value: 0.0 },
     uAridShift: { value: 0.0 },
     uOceanLevel: { value: 0.71 },
+    uCloudsMap: { value: textures.earthClouds },
+    uCloudOffsetU: { value: 0.0 },
+    uCloudShadowStrength: { value: 0.24 },
   });
 
   const atmosphereUniformsRef = useRef({
@@ -258,16 +263,18 @@ export function EarthModel({
     const mat = new THREE.MeshPhysicalMaterial({
       map: textures.earthDay,
       normalMap: textures.earthNormal,
-      normalScale: new THREE.Vector2(1.4, 1.4),
+      normalScale: new THREE.Vector2(0.85, 0.85),
+      displacementMap: textures.earthBump,
+      displacementScale: 0.0075,
+      displacementBias: -0.002,
       roughnessMap: textures.earthRoughness,
       roughness: 1.0,
       metalness: 0.02,
-      specularIntensity: 0.95,
-      specularIntensityMap: textures.earthSpecular,
-      specularColor: new THREE.Color("#e0f2fe"),
+      specularIntensity: 0.62,
+      specularColor: new THREE.Color("#dbeafe"),
       emissiveMap: textures.earthNight,
-      emissive: new THREE.Color("#ffcf87"),
-      emissiveIntensity: 1.32,
+      emissive: new THREE.Color("#ffd089"),
+      emissiveIntensity: 1.85,
     });
 
     mat.onBeforeCompile = (shader) => {
@@ -275,6 +282,9 @@ export function EarthModel({
       shader.uniforms.uIceShift = uniforms.uIceShift;
       shader.uniforms.uAridShift = uniforms.uAridShift;
       shader.uniforms.uOceanLevel = uniforms.uOceanLevel;
+      shader.uniforms.uCloudsMap = uniforms.uCloudsMap;
+      shader.uniforms.uCloudOffsetU = uniforms.uCloudOffsetU;
+      shader.uniforms.uCloudShadowStrength = uniforms.uCloudShadowStrength;
 
       shader.vertexShader = shader.vertexShader
         .replace(
@@ -298,6 +308,9 @@ export function EarthModel({
            uniform float uIceShift;
            uniform float uAridShift;
            uniform float uOceanLevel;
+           uniform sampler2D uCloudsMap;
+           uniform float uCloudOffsetU;
+           uniform float uCloudShadowStrength;
            varying vec3 vCosmixWorldNormal;
            varying vec3 vCosmixLocalPos;`
         )
@@ -306,6 +319,15 @@ export function EarthModel({
           `#include <map_fragment>
            float cosmixAbsLat = abs(vCosmixLocalPos.y);
            bool cosmixIsWater = diffuseColor.b > diffuseColor.r * 1.45 && diffuseColor.b > diffuseColor.g * 0.95 && diffuseColor.b > 0.015;
+
+           // Subtle natural cloud shadows on the sunlit hemisphere
+           float cosmixSunLit = smoothstep(0.02, 0.35, dot(normalize(vCosmixWorldNormal), normalize(uSunDir)));
+           if (uCloudShadowStrength > 0.005 && cosmixSunLit > 0.005) {
+             vec2 shadowUv = vMapUv + vec2(uCloudOffsetU - 0.0032, -0.0024);
+             float cloudCover = texture2D(uCloudsMap, shadowUv).r;
+             float cloudShadow = smoothstep(0.28, 0.85, cloudCover) * cosmixSunLit * uCloudShadowStrength;
+             diffuseColor.rgb *= (1.0 - cloudShadow);
+           }
 
            // Desiccate ocean basins when ocean_coverage_fraction drops significantly
            if (uOceanLevel < 0.68 && cosmixIsWater) {
@@ -349,10 +371,8 @@ export function EarthModel({
           "#include <emissivemap_fragment>",
           `#include <emissivemap_fragment>
            float cosmixNdotL = dot(normalize(vCosmixWorldNormal), normalize(uSunDir));
-           float cosmixNight = smoothstep(0.08, -0.24, cosmixNdotL);
-           totalEmissiveRadiance *= cosmixNight * 1.28;
-           float cosmixTwilight = exp(-pow((cosmixNdotL + 0.03) / 0.14, 2.0));
-           totalEmissiveRadiance += vec3(0.11, 0.055, 0.025) * cosmixTwilight;`
+           float cosmixNight = smoothstep(0.05, -0.20, cosmixNdotL);
+           totalEmissiveRadiance *= cosmixNight * 1.45;`
         );
     };
     mat.customProgramCacheKey = () => "cosmix-earth-reactive-v3";
@@ -364,7 +384,30 @@ export function EarthModel({
     []
   );
 
-  useFrame((_, delta) => {
+  const pressure = planetState.physical?.atmosphere_pressure_atm ?? 1.0;
+  const oceanFrac = planetState.physical?.ocean_coverage_fraction ?? 0.71;
+  const cloudOpacity =
+    pressure <= 0.02
+      ? 0
+      : THREE.MathUtils.clamp(0.18 + 0.62 * Math.min(1.3, pressure) * (0.35 + 0.65 * oceanFrac), 0.05, 0.92);
+
+  useEffect(() => {
+    surfaceUniformsRef.current.uCloudShadowStrength.value =
+      showClouds && cloudOpacity > 0.02 ? 0.24 * cloudOpacity : 0.0;
+  }, [showClouds, cloudOpacity]);
+
+  useFrame(({ camera }, delta) => {
+    const camDist = camera.position.length();
+    const useNear = camDist < 2.35;
+    if (farMeshRef.current && nearMeshRef.current) {
+      farMeshRef.current.visible = !useNear;
+      nearMeshRef.current.visible = useNear;
+    }
+    if (cloudsRef.current) {
+      // Negative UV shift matches positive Y rotation of cloud sphere
+      surfaceUniformsRef.current.uCloudOffsetU.value =
+        -(cloudsRef.current.rotation.y / (Math.PI * 2.0));
+    }
     if (isPaused) return;
     if (spinGroupRef.current) {
       spinGroupRef.current.rotation.y += spinRateRadPerSec * delta;
@@ -373,13 +416,6 @@ export function EarthModel({
       cloudsRef.current.rotation.y += spinRateRadPerSec * 0.24 * delta;
     }
   });
-
-  const pressure = planetState.physical?.atmosphere_pressure_atm ?? 1.0;
-  const oceanFrac = planetState.physical?.ocean_coverage_fraction ?? 0.71;
-  const cloudOpacity =
-    pressure <= 0.02
-      ? 0
-      : THREE.MathUtils.clamp(0.18 + 0.62 * Math.min(1.3, pressure) * (0.35 + 0.65 * oceanFrac), 0.05, 0.92);
 
   return (
     <group scale={radiusScale}>
@@ -407,9 +443,13 @@ export function EarthModel({
         )}
 
         <group ref={spinGroupRef}>
-          {/* Earth surface */}
-          <mesh material={earthMaterial} receiveShadow castShadow>
-            <sphereGeometry args={[1, 128, 128]} />
+          {/* Far LOD Earth sphere (fast orbital rendering) */}
+          <mesh ref={farMeshRef} material={earthMaterial} receiveShadow castShadow>
+            <sphereGeometry args={[1, 72, 54]} />
+          </mesh>
+          {/* Close LOD Earth sphere (high-res topographic displacement) */}
+          <mesh ref={nearMeshRef} visible={false} material={earthMaterial} receiveShadow castShadow>
+            <sphereGeometry args={[1, 160, 128]} />
           </mesh>
 
           {/* Cloud layer */}

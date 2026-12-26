@@ -41,15 +41,31 @@ function SingleMarker({ location, isSelected, onSelect }) {
   const ringRef = useRef(null);
   const markerRef = useRef(null);
   const [hovered, setHovered] = useState(false);
+  const [isVisibleSide, setIsVisibleSide] = useState(true);
+  const visibleSideRef = useRef(true);
+  const tmpWorldPos = useRef(new THREE.Vector3());
+  const tmpNormal = useRef(new THREE.Vector3());
+  const tmpToCam = useRef(new THREE.Vector3());
 
   const pos = latLonToSphereVec3(location.latitude_deg, location.longitude_deg, 1.018);
   const normal = pos.clone().normalize();
   const quat = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), normal);
 
-  useFrame(({ clock }) => {
-    if (!ringRef.current) return;
-    const pulse = 1 + 0.18 * Math.sin(clock.getElapsedTime() * 3.2);
-    ringRef.current.scale.set(pulse, pulse, 1);
+  useFrame(({ clock, camera }) => {
+    if (ringRef.current) {
+      const pulse = 1 + 0.18 * Math.sin(clock.getElapsedTime() * 3.2);
+      ringRef.current.scale.set(pulse, pulse, 1);
+    }
+    if (markerRef.current) {
+      markerRef.current.getWorldPosition(tmpWorldPos.current);
+      tmpNormal.current.copy(tmpWorldPos.current).normalize();
+      tmpToCam.current.copy(camera.position).sub(tmpWorldPos.current).normalize();
+      const frontFacing = tmpNormal.current.dot(tmpToCam.current) > 0.12;
+      if (frontFacing !== visibleSideRef.current) {
+        visibleSideRef.current = frontFacing;
+        setIsVisibleSide(frontFacing);
+      }
+    }
   });
 
   const handleClick = (e) => {
@@ -97,22 +113,25 @@ function SingleMarker({ location, isSelected, onSelect }) {
         <meshBasicMaterial color={hovered ? "#ffffff" : "#22d3ee"} />
       </mesh>
 
-      <Html
-        position={[0, 0.135, 0]}
-        center
-        distanceFactor={3.4}
-        style={{ pointerEvents: "auto" }}
-      >
-        <button
-          type="button"
-          className={`cosmix-globe-pin ${hovered || isSelected ? "is-hot" : ""}`}
-          onClick={handleClick}
+      {isVisibleSide && (
+        <Html
+          position={[0, 0.135, 0]}
+          center
+          distanceFactor={3.4}
+          zIndexRange={[2, 0]}
+          style={{ pointerEvents: "auto" }}
         >
-          <span className="cosmix-globe-pin-dot" />
-          <span>{location.name}</span>
-          <span className="cosmix-globe-pin-cta">Explore</span>
-        </button>
-      </Html>
+          <button
+            type="button"
+            className={`cosmix-globe-pin ${hovered || isSelected ? "is-hot" : ""}`}
+            onClick={handleClick}
+          >
+            <span className="cosmix-globe-pin-dot" />
+            <span>{location.name}</span>
+            <span className="cosmix-globe-pin-cta">Explore</span>
+          </button>
+        </Html>
+      )}
     </group>
   );
 }

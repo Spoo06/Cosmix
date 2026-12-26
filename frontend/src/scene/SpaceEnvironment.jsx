@@ -1,5 +1,7 @@
-import { useMemo } from "react";
+import { useMemo, useRef } from "react";
+import { useFrame } from "@react-three/fiber";
 import * as THREE from "three";
+import { getRealPlanetaryTextures } from "../textures/planetaryTextures";
 
 export const SUN_POSITION = [18, 4.2, 14];
 
@@ -46,7 +48,6 @@ const NEBULA_FRAGMENT = /* glsl */ `
 
   void main() {
     vec3 d = normalize(vDir);
-    // Subtle inclined galactic plane
     float plane = dot(d, normalize(vec3(0.28, 0.84, -0.46)));
     float band = exp(-pow(plane * 3.1, 2.0));
 
@@ -64,7 +65,6 @@ const NEBULA_FRAGMENT = /* glsl */ `
     col += nebulaCyan * band * dust * 0.38;
     col += nebulaWarm * pow(band, 1.8) * smoothstep(0.45, 0.85, n2) * 0.26;
 
-    // Subtle dark rift lanes along galactic equator
     float rift = smoothstep(0.52, 0.75, n2) * exp(-pow(plane * 7.5, 2.0));
     col *= (1.0 - rift * 0.38);
 
@@ -72,16 +72,41 @@ const NEBULA_FRAGMENT = /* glsl */ `
   }
 `;
 
-const SOLAR_CORONA_FRAGMENT = /* glsl */ `
+const SOLAR_SURFACE_VERTEX = /* glsl */ `
   varying vec2 vUv;
+  varying vec3 vNormalView;
+  varying vec3 vViewPos;
   void main() {
-    float dist = length(vUv - 0.5) * 2.0;
-    float core = exp(-pow(dist * 7.5, 2.0));
-    float corona = exp(-dist * 3.6) * 0.55;
-    float halo = smoothstep(1.0, 0.0, dist) * 0.12;
-    float alpha = clamp(core + corona + halo, 0.0, 1.0);
-    vec3 col = mix(vec3(1.0, 0.82, 0.55), vec3(1.0, 0.98, 0.92), core);
-    gl_FragColor = vec4(col, alpha);
+    vUv = uv;
+    vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
+    vViewPos = -mvPos.xyz;
+    vNormalView = normalize(normalMatrix * normal);
+    gl_Position = projectionMatrix * mvPos;
+  }
+`;
+
+const SOLAR_SURFACE_FRAGMENT = /* glsl */ `
+  uniform sampler2D uSunTex;
+  uniform float uTime;
+  uniform vec3 uTint;
+  varying vec2 vUv;
+  varying vec3 vNormalView;
+  varying vec3 vViewPos;
+
+  void main() {
+    vec2 uv1 = vUv + vec2(uTime * 0.004, 0.0);
+    vec2 uv2 = vUv * 2.0 - vec2(uTime * 0.006, uTime * 0.002);
+    vec3 texA = texture2D(uSunTex, uv1).rgb;
+    vec3 texB = texture2D(uSunTex, uv2).rgb;
+    vec3 plasma = mix(texA, texB, 0.28);
+
+    // Solar granulation contrast + limb darkening
+    float ndotv = clamp(dot(normalize(vNormalView), normalize(vViewPos)), 0.0, 1.0);
+    float limbDarkening = pow(ndotv, 0.48);
+    float rimGlow = pow(1.0 - ndotv, 3.2) * 0.65;
+
+    vec3 col = plasma * uTint * (0.85 + 0.85 * limbDarkening) + vec3(1.0, 0.62, 0.22) * rimGlow;
+    gl_FragColor = vec4(col, 1.0);
   }
 `;
 
@@ -90,6 +115,22 @@ const SOLAR_CORONA_VERTEX = /* glsl */ `
   void main() {
     vUv = uv;
     gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+  }
+`;
+
+const SOLAR_CORONA_FRAGMENT = /* glsl */ `
+  uniform float uTime;
+  varying vec2 vUv;
+  void main() {
+    vec2 p = vUv - 0.5;
+    float dist = length(p) * 2.0;
+    float ang = atan(p.y, p.x);
+    float rays = 0.85 + 0.15 * sin(ang * 12.0 + uTime * 0.35) * cos(ang * 7.0 - uTime * 0.2);
+    float corona = exp(-dist * 3.8) * 0.62 * rays;
+    float halo = smoothstep(1.0, 0.0, dist) * 0.14;
+    float alpha = clamp(corona + halo, 0.0, 0.92);
+    vec3 col = mix(vec3(1.0, 0.68, 0.32), vec3(1.0, 0.96, 0.86), exp(-dist * 3.0));
+    gl_FragColor = vec4(col, alpha);
   }
 `;
 
@@ -136,12 +177,14 @@ function buildStarGeometry(count, seedStart, minR, maxR) {
 }
 
 /**
- * Deep-space nebula sky dome, multi-tier blackbody starfield, distant solar corona,
- * and physically scaled directional sunlight.
+ * Deep-space nebula sky dome, multi-tier blackbody starfield, 3D granulated Sun
+ * with limb darkening & corona, and physically scaled directional sunlight.
  */
 export function SpaceEnvironment({ orbit, sunPosition = SUN_POSITION }) {
+  const textures = useMemo(() => getRealPlanetaryTextures(), []);
   const faintStarGeo = useMemo(() => buildStarGeometry(3400, 1337, 52, 105), []);
   const brightStarGeo = useMemo(() => buildStarGeometry(420, 9001, 46, 88), []);
+  const sunSphereRef = useRef(null);
 
   const sunVisualPos = useMemo(() => {
     const dir = new THREE.Vector3(...sunPosition).normalize();
@@ -151,14 +194,30 @@ export function SpaceEnvironment({ orbit, sunPosition = SUN_POSITION }) {
   const solarMetrics = useMemo(() => {
     const au = Math.max(0.25, orbit?.semi_major_axis_au ?? 1.0);
     const lum = Math.max(0.1, orbit?.solar_luminosity_solar ?? 1.0);
-    // Inverse-square scaling gently compressed so Earth remains well-lit in extreme orbits
     const rawRel = lum / (au * au);
     const intensity = THREE.MathUtils.clamp(3.65 * Math.pow(rawRel, 0.35), 1.9, 5.2);
-    const color =
-      au < 0.8 ? "#fff3dc" : au > 1.35 ? "#eff6ff" : "#fff8ea";
-    const coronaScale = THREE.MathUtils.clamp(9.5 / Math.pow(au, 0.65), 5.0, 15.0);
-    return { intensity, color, coronaScale };
+    const color = au < 0.8 ? "#fff3dc" : au > 1.35 ? "#eff6ff" : "#fff8ea";
+    const sunRadius = THREE.MathUtils.clamp(1.45 / Math.pow(au, 0.65), 0.75, 2.5);
+    const coronaScale = sunRadius * 6.5;
+    const tintVec = au < 0.8 ? new THREE.Color("#ffd9a0") : new THREE.Color("#fff3dd");
+    return { intensity, color, sunRadius, coronaScale, tintVec };
   }, [orbit?.semi_major_axis_au, orbit?.solar_luminosity_solar]);
+
+  const sunUniforms = useMemo(
+    () => ({
+      uSunTex: { value: textures.sunColor },
+      uTime: { value: 0 },
+      uTint: { value: solarMetrics.tintVec },
+    }),
+    [textures.sunColor, solarMetrics.tintVec]
+  );
+
+  const coronaUniforms = useMemo(
+    () => ({
+      uTime: { value: 0 },
+    }),
+    []
+  );
 
   const coronaQuaternion = useMemo(() => {
     const q = new THREE.Quaternion();
@@ -167,12 +226,20 @@ export function SpaceEnvironment({ orbit, sunPosition = SUN_POSITION }) {
     return q;
   }, [sunPosition]);
 
+  useFrame(({ clock }, delta) => {
+    const t = clock.getElapsedTime();
+    sunUniforms.uTime.value = t;
+    coronaUniforms.uTime.value = t;
+    if (sunSphereRef.current) {
+      sunSphereRef.current.rotation.y += delta * 0.04;
+    }
+  });
+
   return (
     <group>
       <color attach="background" args={["#02050d"]} />
-      <fog attach="fog" args={["#02050d", 68, 145]} />
+      <fog attach="fog" args={["#02050d", 72, 150]} />
 
-      {/* Subtle deep-space Milky Way & cosmic dust skybox */}
       <mesh frustumCulled={false} renderOrder={-10}>
         <sphereGeometry args={[120, 48, 32]} />
         <shaderMaterial
@@ -183,20 +250,32 @@ export function SpaceEnvironment({ orbit, sunPosition = SUN_POSITION }) {
         />
       </mesh>
 
-      {/* Distant Solar disc & corona */}
-      <mesh position={sunVisualPos} quaternion={coronaQuaternion} frustumCulled={false}>
-        <planeGeometry args={[solarMetrics.coronaScale, solarMetrics.coronaScale]} />
-        <shaderMaterial
-          vertexShader={SOLAR_CORONA_VERTEX}
-          fragmentShader={SOLAR_CORONA_FRAGMENT}
-          transparent
-          depthWrite={false}
-          blending={THREE.AdditiveBlending}
-          side={THREE.DoubleSide}
-        />
-      </mesh>
+      {/* 3D Rotating Sun Photosphere with Granulation & Limb Darkening */}
+      <group position={sunVisualPos}>
+        <mesh ref={sunSphereRef} frustumCulled={false}>
+          <sphereGeometry args={[solarMetrics.sunRadius, 48, 48]} />
+          <shaderMaterial
+            vertexShader={SOLAR_SURFACE_VERTEX}
+            fragmentShader={SOLAR_SURFACE_FRAGMENT}
+            uniforms={sunUniforms}
+          />
+        </mesh>
 
-      {/* Realistic directional sunlight */}
+        {/* Volumetric Corona Halo */}
+        <mesh quaternion={coronaQuaternion} frustumCulled={false}>
+          <planeGeometry args={[solarMetrics.coronaScale, solarMetrics.coronaScale]} />
+          <shaderMaterial
+            vertexShader={SOLAR_CORONA_VERTEX}
+            fragmentShader={SOLAR_CORONA_FRAGMENT}
+            uniforms={coronaUniforms}
+            transparent
+            depthWrite={false}
+            blending={THREE.AdditiveBlending}
+            side={THREE.DoubleSide}
+          />
+        </mesh>
+      </group>
+
       <directionalLight
         position={sunPosition}
         intensity={solarMetrics.intensity}
@@ -213,11 +292,9 @@ export function SpaceEnvironment({ orbit, sunPosition = SUN_POSITION }) {
         shadow-bias={-0.0004}
       />
 
-      {/* Deep-space cosmic fill kept low so night hemisphere retains high contrast */}
       <ambientLight intensity={0.045} color="#60a5fa" />
       <hemisphereLight args={["#1e3a5f", "#02040a", 0.1]} />
 
-      {/* Background starfield */}
       <points geometry={faintStarGeo} frustumCulled={false}>
         <pointsMaterial
           size={0.13}
@@ -229,7 +306,6 @@ export function SpaceEnvironment({ orbit, sunPosition = SUN_POSITION }) {
         />
       </points>
 
-      {/* Bright foreground navigation stars */}
       <points geometry={brightStarGeo} frustumCulled={false}>
         <pointsMaterial
           size={0.26}

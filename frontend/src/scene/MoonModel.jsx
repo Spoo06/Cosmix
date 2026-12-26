@@ -112,10 +112,12 @@ function SingleMoon({
         <sphereGeometry args={[moonRadius, 48, 48]} />
         <meshStandardMaterial
           map={textures.moonColor}
+          normalMap={textures.moonNormal}
+          normalScale={new THREE.Vector2(1.45, 1.45)}
           bumpMap={textures.moonBump}
-          bumpScale={0.016}
-          color={moon.color_hex || "#d4d8df"}
-          roughness={0.92}
+          bumpScale={0.024}
+          color={moon.color_hex || "#d8dce3"}
+          roughness={0.94}
           metalness={0.02}
         />
       </mesh>

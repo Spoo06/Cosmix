@@ -9,6 +9,7 @@ import { MoonModel } from "./MoonModel";
 import { CameraControls } from "./CameraControls";
 import { EarthConsequenceLayers } from "./EarthConsequenceLayers";
 import { XRBridge } from "./XRBridge";
+import { PerfSampler } from "../utils/perfMonitor";
 import { CAMERA_PRESETS } from "../state/planetDefaults";
 
 /**
@@ -77,6 +78,7 @@ export function PlanetaryScene({
         }}
       >
         <XRBridge onXRReady={onXRReady} onXRStateChange={onXRStateChange} />
+        <PerfSampler />
         <SpaceEnvironment orbit={planetState.orbit} sunPosition={sunPosition} />
 
         {showOrbits && (

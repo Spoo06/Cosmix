@@ -123,10 +123,10 @@ function buildRockDetailMaps(size = 256) {
     const v = y / size;
     for (let x = 0; x < size; x++) {
       const u = x / size;
-      const strata = Math.sin((v * 12 + tileableFbm(u, v, 4, 3) * 1.8) * Math.PI * 2) * 0.25;
-      const grain = tileableFbm(u, v, 8, 5);
-      const cracks = 1.0 - Math.abs(tileableFbm(u + 0.2, v + 0.5, 6, 4) * 2.0 - 1.0);
-      const h = grain * 0.65 + cracks * 0.35 + strata * 0.22;
+      const strata = Math.sin((v * 6 + tileableFbm(u, v, 4, 3) * 2.2) * Math.PI * 2) * 0.06;
+      const grain = tileableFbm(u, v, 10, 5);
+      const cracks = 1.0 - Math.abs(tileableFbm(u + 0.2, v + 0.5, 7, 4) * 2.0 - 1.0);
+      const h = grain * 0.6 + cracks * 0.35 + strata;
       height[y * size + x] = h;
 
       const idx = (y * size + x) * 4;
@@ -140,8 +140,8 @@ function buildRockDetailMaps(size = 256) {
   roughCtx.putImageData(roughImg, 0, 0);
 
   return {
-    rockNormal: toTiledTexture(heightFieldToNormalCanvas(height, size, 3.8), THREE.NoColorSpace, 14),
-    rockRoughness: toTiledTexture(roughCanvas, THREE.NoColorSpace, 14),
+    rockNormal: toTiledTexture(heightFieldToNormalCanvas(height, size, 2.2), THREE.NoColorSpace, 10),
+    rockRoughness: toTiledTexture(roughCanvas, THREE.NoColorSpace, 10),
   };
 }
 
@@ -165,12 +165,12 @@ function buildSandNormalMap(size = 256) {
     const v = y / size;
     for (let x = 0; x < size; x++) {
       const u = x / size;
-      const ripple = Math.sin((u * 14 + tileableFbm(u, v, 4, 3) * 1.4) * Math.PI * 2) * 0.35;
-      const grain = tileableFbm(u, v, 16, 3) * 0.3;
+      const ripple = Math.sin((u * 10 + tileableFbm(u, v, 4, 3) * 1.6) * Math.PI * 2) * 0.14;
+      const grain = tileableFbm(u, v, 16, 3) * 0.28;
       height[y * size + x] = ripple + grain;
     }
   }
-  return toTiledTexture(heightFieldToNormalCanvas(height, size, 2.2), THREE.NoColorSpace, 16);
+  return toTiledTexture(heightFieldToNormalCanvas(height, size, 0.85), THREE.NoColorSpace, 20);
 }
 
 function buildLeafClusterTexture(size = 512) {
