@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { useFrame } from "@react-three/fiber";
 import { Html } from "@react-three/drei";
 import * as THREE from "three";
@@ -47,9 +47,12 @@ function SingleMarker({ location, isSelected, onSelect }) {
   const tmpNormal = useRef(new THREE.Vector3());
   const tmpToCam = useRef(new THREE.Vector3());
 
-  const pos = latLonToSphereVec3(location.latitude_deg, location.longitude_deg, 1.018);
-  const normal = pos.clone().normalize();
-  const quat = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), normal);
+  const { pos, quat } = useMemo(() => {
+    const p = latLonToSphereVec3(location.latitude_deg, location.longitude_deg, 1.018);
+    const n = p.clone().normalize();
+    const q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), n);
+    return { pos: p, quat: q };
+  }, [location.latitude_deg, location.longitude_deg]);
 
   useFrame(({ clock, camera }) => {
     if (ringRef.current) {

@@ -71,8 +71,8 @@ function buildOceanCleanMaps(specularUrl, normalUrl) {
 
   Promise.all([loadImg(specularUrl), loadImg(normalUrl)])
     .then(([specImg, normImg]) => {
-      const w = specImg.width;
-      const h = specImg.height;
+      const w = Math.min(1024, specImg.width);
+      const h = Math.min(512, specImg.height);
       roughCanvas.width = w;
       roughCanvas.height = h;
       roughCtx.drawImage(specImg, 0, 0, w, h);

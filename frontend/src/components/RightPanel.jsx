@@ -31,7 +31,6 @@ function getHabitabilityTone(score) {
  * and Scientific Confidence Meter.
  */
 export function RightPanel({
-  activeTab,
   collapsed,
   onToggleCollapse,
   experimentResult,
@@ -48,7 +47,6 @@ export function RightPanel({
   onToggleLiveClaude,
 }) {
   const [prompt, setPrompt] = useState("");
-  const [syncBlender, setSyncBlender] = useState(false);
   const [expandedDomain, setExpandedDomain] = useState(null);
 
   const report = consequenceReport || experimentResult?.consequence_report || null;
@@ -61,7 +59,7 @@ export function RightPanel({
     e.preventDefault();
     const trimmed = prompt.trim();
     if (!trimmed || isRunning) return;
-    onRunExperiment(trimmed, syncBlender);
+    onRunExperiment(trimmed, false);
   };
 
   return (
@@ -69,11 +67,7 @@ export function RightPanel({
       className={`cosmix-panel cosmix-panel-right ${collapsed ? "is-collapsed" : ""}`}
     >
       <div className="cosmix-panel-header">
-        <span className="cosmix-panel-kicker">
-          {activeTab === "experiments"
-            ? "EXPERIMENT WORKSPACE"
-            : "SCIENTIFIC CONSEQUENCES"}
-        </span>
+        <span className="cosmix-panel-kicker">SCIENTIFIC CONSEQUENCES</span>
         <button
           type="button"
           className="cosmix-collapse-btn"
@@ -89,9 +83,6 @@ export function RightPanel({
           <section className="cosmix-section">
             <div className="cosmix-section-title">
               <span>Ask COSMIX</span>
-              <span className="cosmix-tag">
-                {experimentResult ? experimentResult.mode : "MCP Ready"}
-              </span>
             </div>
 
             <form className="cosmix-exp-form" onSubmit={handleSubmit}>
@@ -104,17 +95,8 @@ export function RightPanel({
                 disabled={isRunning}
               />
               <div className="cosmix-exp-actions">
-                <div className="cosmix-exp-toggles">
-                  <label className="cosmix-check-label">
-                    <input
-                      type="checkbox"
-                      checked={syncBlender}
-                      onChange={(e) => setSyncBlender(e.target.checked)}
-                      disabled={isRunning}
-                    />
-                    <span>Sync Blender</span>
-                  </label>
-                  {liveClaudeReady && (
+                {liveClaudeReady && (
+                  <div className="cosmix-exp-toggles">
                     <label
                       className="cosmix-check-label"
                       title="Use live Anthropic Claude MCP orchestration"
@@ -127,9 +109,9 @@ export function RightPanel({
                       />
                       <span>Claude AI</span>
                     </label>
-                  )}
-                </div>
-                <div className="cosmix-exp-btns">
+                  </div>
+                )}
+                <div className="cosmix-exp-btns" style={{ marginLeft: "auto" }}>
                   <button
                     type="button"
                     className="cosmix-ctrl-btn cosmix-ctrl-subtle"
@@ -324,7 +306,6 @@ export function RightPanel({
           <section className="cosmix-section">
             <div className="cosmix-section-title">
               <span>7-Domain Consequences</span>
-              <span className="cosmix-tag">{report ? "Live Python" : "Preview"}</span>
             </div>
             <div className="cosmix-domain-list">
               {CONSEQUENCE_DOMAINS.map((d) => {

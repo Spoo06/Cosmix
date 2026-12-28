@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useFrame } from "@react-three/fiber";
 import * as THREE from "three";
+import { season } from "./TerrainDetail";
 import { RealisticWater } from "./RealisticWater";
 import { loadRegionDem } from "../textures/regionDemLoader";
 
@@ -334,10 +335,128 @@ export function HimalayasBiome({ vis, isPaused, surfaceTextures }) {
   );
 }
 
+// Reusable simple BufferGeometry combiner preserving smooth pre-computed vertex normals
+function mergeGeometriesSimple(geos) {
+  const pos = [];
+  const nor = [];
+  const uv = [];
+  const idx = [];
+  let offset = 0;
+  let hasUv = true;
+  for (const g of geos) {
+    if (!g.attributes.normal) g.computeVertexNormals();
+    if (!g.attributes.uv) hasUv = false;
+  }
+  for (const g of geos) {
+    const nonIdx = g.index ? g.toNonIndexed() : g;
+    const p = nonIdx.attributes.position;
+    const n = nonIdx.attributes.normal;
+    const u = nonIdx.attributes.uv;
+    for (let i = 0; i < p.count; i++) {
+      pos.push(p.getX(i), p.getY(i), p.getZ(i));
+      nor.push(n.getX(i), n.getY(i), n.getZ(i));
+      if (hasUv && u) uv.push(u.getX(i), u.getY(i));
+      idx.push(offset + i);
+    }
+    offset += p.count;
+    if (nonIdx !== g) nonIdx.dispose();
+    g.dispose();
+  }
+  const merged = new THREE.BufferGeometry();
+  merged.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+  merged.setAttribute("normal", new THREE.Float32BufferAttribute(nor, 3));
+  if (hasUv) merged.setAttribute("uv", new THREE.Float32BufferAttribute(uv, 2));
+  merged.setIndex(idx);
+  return merged;
+}
+
+// Leafy crown: many small leaf-cluster cards scattered through an ellipsoid.
+function createLeafCrownGeo(cards = 100) {
+  let seed = 7;
+  const rand = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+  const pos = [], nor = [], uv = [], index = [];
+  const card = new THREE.PlaneGeometry(0.75, 0.75);
+  const q = new THREE.Quaternion(), e = new THREE.Euler(), v = new THREE.Vector3();
+  for (let i = 0; i < cards; i++) {
+    const dir = new THREE.Vector3(rand() - 0.5, rand() - 0.5, rand() - 0.5).normalize();
+    const center = dir.clone().multiplyScalar(0.55 + 0.55 * Math.sqrt(rand()));
+    q.setFromEuler(e.set(rand() * 6.28, rand() * 6.28, rand() * 6.28));
+    const normal = dir.add(new THREE.Vector3(0, 0.5, 0)).normalize(); // soft, sky-lit shading
+    const base = pos.length / 3;
+    for (let k = 0; k < 4; k++) {
+      v.fromBufferAttribute(card.attributes.position, k).applyQuaternion(q).add(center);
+      pos.push(v.x, v.y, v.z);
+      nor.push(normal.x, normal.y, normal.z);
+      uv.push(card.attributes.uv.getX(k), card.attributes.uv.getY(k));
+    }
+    index.push(...Array.from(card.index.array, (n) => n + base));
+  }
+  card.dispose();
+  const g = new THREE.BufferGeometry();
+  g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute("normal", new THREE.Float32BufferAttribute(nor, 3));
+  g.setAttribute("uv", new THREE.Float32BufferAttribute(uv, 2));
+  g.setIndex(index);
+  return g;
+}
+
+function createLeafTexture() {
+  const c = document.createElement("canvas");
+  c.width = c.height = 512;
+  const ctx = c.getContext("2d");
+  for (let i = 0; i < 150; i++) {
+    const a = Math.random() * 6.28, r = Math.sqrt(Math.random()) * 205;
+    const len = 30 + Math.random() * 18, w = len * 0.42;
+    const hue = 80 + Math.random() * 45, light = 24 + (i / 150) * 24 + Math.random() * 10;
+    ctx.save();
+    ctx.translate(256 + Math.cos(a) * r, 256 + Math.sin(a) * r);
+    ctx.rotate(a + (Math.random() - 0.5) * 1.6);
+    const shade = ctx.createLinearGradient(0, -w, 0, w);
+    shade.addColorStop(0, `hsl(${hue}, 55%, ${light + 10}%)`);
+    shade.addColorStop(1, `hsl(${hue + 8}, 50%, ${light - 7}%)`);
+    ctx.fillStyle = shade;
+    ctx.beginPath();
+    ctx.moveTo(-len, 0);
+    ctx.quadraticCurveTo(-len * 0.2, -w * 1.5, len, 0);
+    ctx.quadraticCurveTo(-len * 0.2, w * 1.5, -len, 0);
+    ctx.fill();
+    ctx.strokeStyle = `hsla(${hue - 10}, 60%, ${light + 24}%, 0.8)`;
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.moveTo(-len - 6, 0);
+    ctx.lineTo(len * 0.9, 0);
+    for (let k = -2; k <= 2; k++) {
+      const x = k * len * 0.28;
+      ctx.moveTo(x, 0); ctx.lineTo(x + len * 0.2, -w * 0.55);
+      ctx.moveTo(x, 0); ctx.lineTo(x + len * 0.2, w * 0.55);
+    }
+    ctx.stroke();
+    ctx.restore();
+  }
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.anisotropy = 8;
+  return t;
+}
+
+// keep the outward normals on back faces so leaves don't turn black
+const keepNormals = (shader) => {
+  Object.assign(shader.uniforms, season);
+  shader.fragmentShader = ("uniform float uSnow, uDry;\n" + shader.fragmentShader).replace(
+    "#include <color_fragment>",
+    `#include <color_fragment>
+         float sl = dot(diffuseColor.rgb, vec3(0.3,0.6,0.1));
+         diffuseColor.rgb = mix(diffuseColor.rgb, sl*vec3(1.7,1.1,0.5), uDry);
+         float su = smoothstep(-0.1, 0.7, dot(normalize(vNormal), viewMatrix[1].xyz));
+         diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.78,0.82,0.88), uSnow*su);`).replace(
+    "#include <normal_fragment_begin>",
+    "#include <normal_fragment_begin>\n normal = normalize(vNormal);");
+};
+
 /**
  * 2. AMAZON RAINFOREST (Reference: Golden Sunset Meandering River & Vast Canopy)
- * Continuous horizon-to-horizon rainforest canopy (1,450+ multi-shade instanced crowns
- * + 420 emergent giants) parting around a mirror-reflective meandering river.
+ * Continuous horizon-to-horizon rainforest canopy (1,250+ multi-shade instanced crowns
+ * + 310 emergent giants) parting naturally around a mirror-reflective meandering river.
  */
 export function AmazonBiome({ vis, isPaused, surfaceTextures }) {
   const [dem, setDem] = useState(null);
@@ -357,8 +476,9 @@ export function AmazonBiome({ vis, isPaused, surfaceTextures }) {
     };
   }, []);
 
-  const riverCenterX = (z) => Math.sin(z * 0.055) * 12.5 + Math.cos(z * 0.025) * 4.5;
-  const riverHalfWidth = (z) => 7.2 + Math.sin(z * 0.09) * 1.1;
+  // Natural sweeping S-curve meandering river flowing directly through center of vista
+  const riverCenterX = (z) => Math.sin(z * 0.052) * 11.2 + Math.sin(z * 0.022) * 3.8;
+  const riverHalfWidth = (z) => 6.2 + Math.sin(z * 0.085) * 1.15;
 
   const evalAmazonGround = useMemo(() => {
     const size = 180;
@@ -368,26 +488,28 @@ export function AmazonBiome({ vis, isPaused, surfaceTextures }) {
       let demElev = 0;
       if (dem) {
         const raw = dem.sample(u, v);
-        demElev = ((raw - dem.minElev) / Math.max(1, dem.maxElev - dem.minElev)) * 2.4;
+        demElev = ((raw - dem.minElev) / Math.max(1, dem.maxElev - dem.minElev)) * 2.2;
       }
       const rc = riverCenterX(z);
       const rw = riverHalfWidth(z);
       const dist = Math.abs(x - rc);
-      const riverCut = Math.exp(-Math.pow(dist / rw, 2.2)) * 4.5;
-      const hills = fbm2(x * 0.045 + 4.1, z * 0.045, 4) * 3.8 + demElev;
-      return hills - riverCut - 0.15;
+      const bankRamp = THREE.MathUtils.smoothstep(dist, rw * 0.72, rw + 14.0);
+      const hills = (0.14 + fbm2(x * 0.042 + 4.1, z * 0.042, 4) * 3.0 + demElev * 0.85) * bankRamp;
+      const riverDepth = -1.75 * (1.0 - THREE.MathUtils.smoothstep(dist, 0.0, rw * 1.06));
+      return Math.max(-1.82, hills + riverDepth - 0.12);
     };
   }, [dem]);
 
   const terrainGeo = useMemo(() => {
     const size = 180;
-    const g = new THREE.PlaneGeometry(size, size, 128, 128);
+    const g = new THREE.PlaneGeometry(size, size, 96, 96);
     g.rotateX(-Math.PI / 2);
     const pos = g.attributes.position;
     const colors = new Float32Array(pos.count * 3);
 
-    const bankMud = new THREE.Color("#262218");
-    const lushFloor = new THREE.Color("#163d1b");
+    const riverSilt = new THREE.Color("#292217");
+    const bankMoss = new THREE.Color("#2b421f");
+    const lushFloor = new THREE.Color("#163818");
     const dryFloor = new THREE.Color("#6b5932");
     const c = new THREE.Color();
 
@@ -397,8 +519,14 @@ export function AmazonBiome({ vis, isPaused, surfaceTextures }) {
       const y = evalAmazonGround(x, z);
       pos.setY(i, y);
 
-      c.copy(bankMud).lerp(lushFloor, THREE.MathUtils.clamp((y - 0.05) / 1.4, 0, 1));
-      c.lerp(dryFloor, 1.0 - (vis.vegetation_health ?? 0.85));
+      if (y < -0.25) {
+        c.copy(riverSilt);
+      } else if (y < 0.25) {
+        c.copy(riverSilt).lerp(bankMoss, THREE.MathUtils.clamp((y + 0.25) / 0.5, 0, 1));
+      } else {
+        c.copy(bankMoss).lerp(lushFloor, THREE.MathUtils.clamp((y - 0.25) / 0.8, 0, 1));
+      }
+      c.lerp(dryFloor, (1.0 - (vis.vegetation_health ?? 0.85)) * 0.85);
       colors[i * 3] = c.r;
       colors[i * 3 + 1] = c.g;
       colors[i * 3 + 2] = c.b;
@@ -408,14 +536,15 @@ export function AmazonBiome({ vis, isPaused, surfaceTextures }) {
     return g;
   }, [evalAmazonGround, vis.vegetation_health]);
 
-  // Dense organic foliage crown geometry (displaced icosahedron for leafy canopy volume)
-  const canopyGeo = useMemo(() => createOrganicDisplacedGeo(1.0, 2, 2.4, 0.45, 7.2), []);
+  // Dense organic foliage crown geometry (leafy cluster cards + procedural botanical leaf texture)
+  const leafTexture = useMemo(createLeafTexture, []);
+  const canopyGeo = useMemo(() => createLeafCrownGeo(), []);
   const trunkGeo = useMemo(() => new THREE.CylinderGeometry(0.16, 0.44, 1.0, 7), []);
 
   const { mainTrees, emergentTrees } = useMemo(() => {
     const main = [];
     const emergent = [];
-    const count = 2250;
+    const count = 850;
 
     for (let i = 0; i < count; i++) {
       const x = (hash2(i * 1.37, 4.71) - 0.5) * 168;
@@ -457,12 +586,12 @@ export function AmazonBiome({ vis, isPaused, surfaceTextures }) {
   const dummy = useMemo(() => new THREE.Object3D(), []);
   const canopyPalette = useMemo(
     () => [
-      new THREE.Color("#215226"),
-      new THREE.Color("#2f6e31"),
-      new THREE.Color("#3c7f3a"),
-      new THREE.Color("#1a421e"),
-      new THREE.Color("#529642"),
-      new THREE.Color("#28612b"),
+      new THREE.Color("#2c3f22"),
+      new THREE.Color("#3f5530"),
+      new THREE.Color("#4d6138"),
+      new THREE.Color("#24331d"),
+      new THREE.Color("#647245"),
+      new THREE.Color("#354a29"),
     ],
     []
   );
@@ -513,8 +642,9 @@ export function AmazonBiome({ vis, isPaused, surfaceTextures }) {
       terrainGeo.dispose();
       canopyGeo.dispose();
       trunkGeo.dispose();
+      leafTexture.dispose();
     };
-  }, [terrainGeo, canopyGeo, trunkGeo]);
+  }, [terrainGeo, canopyGeo, trunkGeo, leafTexture]);
 
   return (
     <group>
@@ -526,19 +656,19 @@ export function AmazonBiome({ vis, isPaused, surfaceTextures }) {
         />
       </mesh>
 
-      {/* Mirror-reflective winding Amazon River catching golden sunset sky */}
+      {/* Natural reflective winding Amazon River */}
       <RealisticWater
         waterNormal={surfaceTextures.waterNormal}
         size={180}
-        segments={72}
+        segments={48}
         baseY={-0.35}
-        color="#36271a"
-        opacity={0.95}
-        roughness={0.03}
-        reflectivity={1.0}
-        swellScale={vis.tidal_swell_scale * 0.2}
-        windIntensity={vis.wind_intensity * 0.4}
-        flowSpeed={0.6}
+        color="#1f2c1c"
+        opacity={0.96}
+        roughness={0.11}
+        reflectivity={0.32}
+        swellScale={vis.tidal_swell_scale * 0.14}
+        windIntensity={vis.wind_intensity * 0.38}
+        flowSpeed={0.55}
         isPaused={isPaused}
       />
 
@@ -552,35 +682,165 @@ export function AmazonBiome({ vis, isPaused, surfaceTextures }) {
 
       <instancedMesh ref={canopyRef} args={canopyArgs} frustumCulled={false} receiveShadow>
         <meshStandardMaterial
-          map={surfaceTextures.grassAlbedo}
-          normalMap={surfaceTextures.rockNormal}
-          normalScale={new THREE.Vector2(0.32, 0.32)}
-          roughness={0.82}
-          metalness={0.02}
+          map={leafTexture}
+          alphaTest={0.5}
+          side={THREE.DoubleSide}
+          onBeforeCompile={keepNormals}
+          roughness={0.75}
+          emissive="#ffffff"
+          emissiveMap={leafTexture}
+          emissiveIntensity={0.05}
         />
       </instancedMesh>
 
       <instancedMesh ref={emergentRef} args={emergentArgs} frustumCulled={false} receiveShadow>
         <meshStandardMaterial
-          map={surfaceTextures.grassAlbedo}
-          normalMap={surfaceTextures.rockNormal}
-          normalScale={new THREE.Vector2(0.32, 0.32)}
-          roughness={0.8}
-          metalness={0.02}
+          map={leafTexture}
+          alphaTest={0.5}
+          side={THREE.DoubleSide}
+          onBeforeCompile={keepNormals}
+          roughness={0.75}
+          emissive="#ffffff"
+          emissiveMap={leafTexture}
+          emissiveIntensity={0.05}
         />
       </instancedMesh>
+
     </group>
   );
 }
 
+function createBranchingCoralGeo() {
+  const branches = [];
+  const specs = [
+    { rot: [0, 0, 0], pos: [0, 0.45, 0], rTop: 0.04, rBot: 0.11, h: 0.9 },
+    { rot: [0.42, 0.2, 0.28], pos: [0.16, 0.55, 0.08], rTop: 0.03, rBot: 0.08, h: 0.72 },
+    { rot: [-0.36, 0.5, -0.34], pos: [-0.15, 0.52, -0.1], rTop: 0.03, rBot: 0.08, h: 0.7 },
+    { rot: [0.3, -0.6, -0.42], pos: [-0.18, 0.48, 0.14], rTop: 0.025, rBot: 0.075, h: 0.68 },
+    { rot: [-0.45, 0.4, 0.35], pos: [0.12, 0.62, -0.16], rTop: 0.025, rBot: 0.07, h: 0.64 },
+  ];
+  for (const s of specs) {
+    const b = new THREE.CylinderGeometry(s.rTop, s.rBot, s.h, 6);
+    b.rotateX(s.rot[0]);
+    b.rotateY(s.rot[1]);
+    b.rotateZ(s.rot[2]);
+    b.translate(s.pos[0], s.pos[1], s.pos[2]);
+    branches.push(b);
+  }
+  return mergeGeometriesSimple(branches);
+}
+
+function createSpongeCoralGeo() {
+  const tubes = [];
+  const specs = [
+    { x: 0, z: 0, h: 0.95, r: 0.14 },
+    { x: 0.18, z: 0.08, h: 0.72, r: 0.11 },
+    { x: -0.16, z: 0.12, h: 0.62, r: 0.1 },
+    { x: -0.05, z: -0.18, h: 0.78, r: 0.12 },
+  ];
+  for (const s of specs) {
+    const t = new THREE.CylinderGeometry(s.r * 1.15, s.r * 0.75, s.h, 8);
+    t.translate(s.x, s.h * 0.46, s.z);
+    tubes.push(t);
+  }
+  return mergeGeometriesSimple(tubes);
+}
+
+function createTropicalFishGeo() {
+  const body = new THREE.SphereGeometry(0.11, 10, 8);
+  body.scale(0.55, 0.9, 1.9);
+  const tail = new THREE.ConeGeometry(0.11, 0.18, 4);
+  tail.rotateX(-Math.PI / 2);
+  tail.scale(0.32, 1.1, 1.0);
+  tail.translate(0, 0, -0.22);
+  const dorsal = new THREE.ConeGeometry(0.06, 0.13, 3);
+  dorsal.scale(0.3, 1.0, 1.35);
+  dorsal.translate(0, 0.1, -0.02);
+  return mergeGeometriesSimple([body, tail, dorsal]);
+}
+
+function UnderwaterGodRays({ isPaused }) {
+  const uniforms = useMemo(
+    () => ({
+      uTime: { value: 0 },
+    }),
+    []
+  );
+
+  const raysGeo = useMemo(() => {
+    const parts = [];
+    for (let i = 0; i < 18; i++) {
+      const cone = new THREE.CylinderGeometry(0.45 + (i % 3) * 0.3, 1.85 + (i % 4) * 0.55, 8.2, 12, 1, true);
+      const rx = -17 + hash2(i, 2.3) * 19;
+      const rz = -22 + hash2(4.7, i) * 21;
+      cone.rotateZ(-0.24 + (hash2(i, 7.1) - 0.5) * 0.12);
+      cone.rotateX(0.16);
+      cone.translate(rx, -3.5, rz);
+      parts.push(cone);
+    }
+    return mergeGeometriesSimple(parts);
+  }, []);
+
+  const mat = useMemo(
+    () =>
+      new THREE.ShaderMaterial({
+        uniforms,
+        transparent: true,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+        side: THREE.DoubleSide,
+        vertexShader: `
+          varying vec3 vWorldPos;
+          varying vec3 vWorldNorm;
+          void main() {
+            vec4 wp = modelMatrix * vec4(position, 1.0);
+            vWorldPos = wp.xyz;
+            vWorldNorm = normalize(mat3(modelMatrix) * normal);
+            gl_Position = projectionMatrix * viewMatrix * wp;
+          }
+        `,
+        fragmentShader: `
+          uniform float uTime;
+          varying vec3 vWorldPos;
+          varying vec3 vWorldNorm;
+          void main() {
+            vec3 viewDir = normalize(cameraPosition - vWorldPos);
+            float facing = pow(abs(dot(normalize(vWorldNorm), viewDir)), 1.6);
+            float topFade = smoothstep(-7.2, -0.35, vWorldPos.y) * smoothstep(0.06, -0.45, vWorldPos.y);
+            float streak = 0.62 + 0.38 * sin(vWorldPos.x * 1.45 + vWorldPos.z * 0.9 + uTime * 1.15);
+            float alpha = facing * topFade * streak * 0.28;
+            vec3 col = mix(vec3(0.08, 0.58, 0.88), vec3(0.55, 0.96, 1.0), clamp(vWorldPos.y * 0.16 + 1.0, 0.0, 1.0));
+            gl_FragColor = vec4(col, alpha);
+          }
+        `,
+      }),
+    [uniforms]
+  );
+
+  useEffect(() => {
+    return () => {
+      raysGeo.dispose();
+      mat.dispose();
+    };
+  }, [raysGeo, mat]);
+
+  useFrame((_, delta) => {
+    if (!isPaused) uniforms.uTime.value += delta;
+  });
+
+  return <mesh geometry={raysGeo} material={mat} frustumCulled={false} />;
+}
+
 /**
- * 3. INDIAN OCEAN (Reference: Shallow Turquoise Lagoon, White Sand Beach, Palms & Distant Peaks)
- * Supports both tropical beach/lagoon surface view and Underwater Reef exploration.
+ * 3. INDIAN OCEAN (Reference: Shallow Turquoise Lagoon, White Sand Beach, Palms & Underwater Reef)
+ * Supports both tropical beach/lagoon surface view and illuminated Underwater Reef with volumetric sunbeams.
  */
-export function IndianOceanBiome({ vis, isPaused, surfaceTextures }) {
+export function IndianOceanBiome({ vis, isPaused, isUnderwater = false, surfaceTextures }) {
   const [dem, setDem] = useState(null);
   const coralRef = useRef(null);
   const tableCoralRef = useRef(null);
+  const branchCoralRef = useRef(null);
+  const spongeCoralRef = useRef(null);
   const fishRef = useRef(null);
   const palmTrunkRef = useRef(null);
   const palmFrondRef = useRef(null);
@@ -601,7 +861,7 @@ export function IndianOceanBiome({ vis, isPaused, surfaceTextures }) {
 
   const seabedGeo = useMemo(() => {
     const size = 180;
-    const geo = new THREE.PlaneGeometry(size, size, 192, 192);
+    const geo = new THREE.PlaneGeometry(size, size, 96, 96);
     geo.rotateX(-Math.PI / 2);
     const pos = geo.attributes.position;
     const colors = new Float32Array(pos.count * 3);
@@ -624,28 +884,46 @@ export function IndianOceanBiome({ vis, isPaused, surfaceTextures }) {
       const distFromShore = x - shorelineX;
 
       let y;
-      if (distFromShore >= 0) {
-        const gentle = Math.min(2.6, distFromShore * 0.12);
-        const berm = distFromShore > 8 ? (distFromShore - 8) * 0.055 : 0;
-        y = gentle + berm + (fbm2(x * 0.1, z * 0.1, 3) - 0.5) * 0.25;
+      if (isUnderwater) {
+        const shelf = -3.8 - THREE.MathUtils.clamp((distFromShore + 4) / 28, 0, 1) * 1.6;
+        const reefMound = Math.exp(-(((x + 8.5) * (x + 8.5)) / 240 + ((z + 9.5) * (z + 9.5)) / 220)) * 1.6;
+        const ripple = (fbm2(x * 0.09, z * 0.09, 3) - 0.5) * 1.1;
+        y = Math.max(-7.6, Math.min(-1.6, shelf + reefMound + ripple));
       } else {
-        const d = -distFromShore;
-        const shallowShelf = -Math.pow(d / 34, 1.35) * 5.8;
-        const reefMound = Math.exp(-(((x + 8) * (x + 8)) / 240 + ((z + 8) * (z + 8)) / 220)) * 2.0;
-        const ripple = Math.sin(x * 1.1 + fbm2(x * 0.25, z * 0.25, 2) * 2.0) * 0.05;
-        y = Math.max(-7.5, shallowShelf + reefMound + ripple);
-      }
+        if (distFromShore >= 0) {
+          const gentle = Math.min(2.6, distFromShore * 0.12);
+          const berm = distFromShore > 8 ? (distFromShore - 8) * 0.055 : 0;
+          y = gentle + berm + (fbm2(x * 0.1, z * 0.1, 3) - 0.5) * 0.25;
+        } else {
+          const d = -distFromShore;
+          const shallowShelf = -Math.pow(d / 34, 1.35) * 5.8;
+          const reefMound = Math.exp(-(((x + 8) * (x + 8)) / 240 + ((z + 8) * (z + 8)) / 220)) * 2.0;
+          const ripple = Math.sin(x * 1.1 + fbm2(x * 0.25, z * 0.25, 2) * 2.0) * 0.05;
+          y = Math.max(-7.5, shallowShelf + reefMound + ripple);
+        }
 
-      // Smooth distant volcanic island massif across the far horizon (matching Photo 4)
-      if (z < -50 && x > -24) {
-        const fade = THREE.MathUtils.clamp((-z - 50) / 14, 0, 1);
-        const islandProfile = fade * Math.exp(-Math.pow((z + 72) / 15, 2)) * ridgeMultifractal(x * 0.032 + 1.2, z * 0.035, 4);
-        y = Math.max(y, islandProfile * 15.0 - 1.2);
+        // Smooth distant volcanic island massif across the far horizon (matching Photo 4)
+        if (z < -50 && x > -24) {
+          const fade = THREE.MathUtils.clamp((-z - 50) / 14, 0, 1);
+          const islandProfile = fade * Math.exp(-Math.pow((z + 72) / 15, 2)) * ridgeMultifractal(x * 0.032 + 1.2, z * 0.035, 4);
+          y = Math.max(y, islandProfile * 15.0 - 1.2);
+        }
       }
 
       pos.setY(i, y);
 
-      if (z < -48 && y > -0.2) {
+      if (isUnderwater) {
+        const uwSand = new THREE.Color("#298a96");
+        const uwMid = new THREE.Color("#0e5474");
+        const uwDeep = new THREE.Color("#042644");
+        const depthT = THREE.MathUtils.clamp((-y - 1.6) / 4.8, 0, 1);
+        const patch = fbm2(x * 0.14 + 3.1, z * 0.14 - 1.8, 4);
+        c.copy(uwSand).lerp(uwMid, THREE.MathUtils.clamp(depthT * 1.6, 0, 1));
+        if (patch > 0.5) {
+          c.lerp(seagrassPatch, Math.min(0.7, (patch - 0.5) * 1.6));
+        }
+        c.lerp(uwDeep, Math.pow(depthT, 1.3) * 0.85);
+      } else if (z < -48 && y > -0.2) {
         const islandT = THREE.MathUtils.clamp((y + 0.2) / 7.5, 0, 1);
         c.copy(whiteSand).lerp(lushCoast, THREE.MathUtils.clamp(y / 1.4, 0, 1));
         c.lerp(volcanicPeak, islandT * 0.72);
@@ -655,7 +933,6 @@ export function IndianOceanBiome({ vis, isPaused, surfaceTextures }) {
           c.lerp(lushCoast, THREE.MathUtils.clamp((distFromShore - 10.5) / 5.5, 0, 0.9));
         }
       } else {
-        // Shallow lagoon turquoise gradient + submerged seagrass/reef patches visible from beach
         const depthT = THREE.MathUtils.clamp(-y / 5.5, 0, 1);
         const patch = fbm2(x * 0.14 + 3.1, z * 0.14 - 1.8, 4);
         c.copy(whiteSand).lerp(lagoonTurquoise, THREE.MathUtils.clamp(depthT * 2.4, 0, 1));
@@ -672,7 +949,7 @@ export function IndianOceanBiome({ vis, isPaused, surfaceTextures }) {
     geo.setAttribute("color", new THREE.BufferAttribute(colors, 3));
     geo.computeVertexNormals();
     return geo;
-  }, [dem]);
+  }, [dem, isUnderwater]);
 
   const seabedMaterial = useMemo(() => {
     const mat = new THREE.MeshStandardMaterial({
@@ -715,7 +992,7 @@ export function IndianOceanBiome({ vis, isPaused, surfaceTextures }) {
           `if (vReefWorldPos.y < -0.05) {
              float depthFade = clamp(1.0 + vReefWorldPos.y / 9.5, 0.0, 1.0);
              float caustics = causticPattern(vReefWorldPos.xz * 0.24, uTime * 0.55) * depthFade;
-             gl_FragColor.rgb += vec3(0.32, 0.65, 0.78) * caustics * 0.52;
+             gl_FragColor.rgb += vec3(0.22, 0.58, 0.74) * caustics * 0.26;
            }
            #include <dithering_fragment>`
         );
@@ -740,12 +1017,9 @@ export function IndianOceanBiome({ vis, isPaused, surfaceTextures }) {
     g.computeVertexNormals();
     return g;
   }, []);
-  const fishGeo = useMemo(() => {
-    const g = new THREE.ConeGeometry(0.08, 0.34, 8);
-    g.rotateX(Math.PI / 2);
-    g.scale(0.55, 1.0, 1.0);
-    return g;
-  }, []);
+  const branchCoralGeo = useMemo(() => createBranchingCoralGeo(), []);
+  const spongeCoralGeo = useMemo(() => createSpongeCoralGeo(), []);
+  const fishGeo = useMemo(() => createTropicalFishGeo(), []);
 
   // Coastal palms + lush bushes along the curving sandy shoreline
   const { palms, bushes } = useMemo(() => {
@@ -785,40 +1059,58 @@ export function IndianOceanBiome({ vis, isPaused, surfaceTextures }) {
   const coralData = useMemo(() => {
     const moundItems = [];
     const tableItems = [];
+    const branchItems = [];
+    const spongeItems = [];
     const vibrant = [
-      new THREE.Color("#e86f8c"),
-      new THREE.Color("#e68a4d"),
-      new THREE.Color("#29a89a"),
-      new THREE.Color("#8b74c7"),
-      new THREE.Color("#d9a84e"),
+      new THREE.Color("#f472b6"),
+      new THREE.Color("#fb923c"),
+      new THREE.Color("#2dd4bf"),
+      new THREE.Color("#a78bfa"),
+      new THREE.Color("#facc15"),
+      new THREE.Color("#f43f5e"),
+      new THREE.Color("#38bdf8"),
     ];
-    for (let i = 0; i < 110; i++) {
+    for (let i = 0; i < 165; i++) {
       const ang = hash2(i, 1.7) * Math.PI * 2;
-      const dist = 1.6 + hash2(2.3, i) * 14;
-      const x = -8.0 + Math.cos(ang) * dist;
-      const z = -8.0 + Math.sin(ang) * dist * 0.85;
-      const reefY = -3.4 + (fbm2(x * 0.12, z * 0.12, 3) - 0.5) * 0.9;
-      const scale = 0.25 + hash2(i, 9.4) * 0.55;
+      const dist = 1.2 + hash2(2.3, i) * 16.5;
+      const x = -8.5 + Math.cos(ang) * dist;
+      const z = -9.5 + Math.sin(ang) * dist * 0.88;
+      const reefY = -3.7 + (fbm2(x * 0.12, z * 0.12, 3) - 0.5) * 1.1;
+      const scale = 0.28 + hash2(i, 9.4) * 0.65;
       const item = {
         pos: [x, reefY + scale * 0.22, z],
-        scale: [scale, scale * (0.72 + hash2(i, 4.1) * 0.8), scale],
-        rot: [(hash2(i, 3.1) - 0.5) * 0.3, hash2(5.2, i) * Math.PI * 2, 0],
+        scale: [scale, scale * (0.76 + hash2(i, 4.1) * 0.85), scale],
+        rot: [(hash2(i, 3.1) - 0.5) * 0.32, hash2(5.2, i) * Math.PI * 2, 0],
         baseColor: vibrant[i % vibrant.length],
       };
-      if (i % 3 === 0) tableItems.push(item);
+      const kind = i % 4;
+      if (kind === 0) tableItems.push(item);
+      else if (kind === 1) branchItems.push(item);
+      else if (kind === 2) spongeItems.push(item);
       else moundItems.push(item);
     }
-    return { moundItems, tableItems };
+    return { moundItems, tableItems, branchItems, spongeItems };
   }, []);
 
   const fishSchool = useMemo(() => {
     const list = [];
-    for (let i = 0; i < 42; i++) {
+    const palette = [
+      new THREE.Color("#fb923c"),
+      new THREE.Color("#facc15"),
+      new THREE.Color("#38bdf8"),
+      new THREE.Color("#60a5fa"),
+      new THREE.Color("#f472b6"),
+    ];
+    for (let i = 0; i < 58; i++) {
       list.push({
-        radius: 3.0 + hash2(i, 4.2) * 8.5,
-        speed: 0.28 + hash2(2.1, i) * 0.35,
+        cx: -7.5 + (hash2(i, 1.4) - 0.5) * 5.0,
+        cz: -9.0 + (hash2(3.1, i) - 0.5) * 5.0,
+        radius: 2.2 + hash2(i, 4.2) * 8.0,
+        speed: 0.24 + hash2(2.1, i) * 0.32,
         phase: hash2(i, 8.8) * Math.PI * 2,
-        y: -2.2 + hash2(i, 3.3) * 1.6,
+        y: -2.45 + hash2(i, 3.3) * 1.75,
+        scale: 0.85 + hash2(i, 6.7) * 0.65,
+        color: palette[i % palette.length],
       });
     }
     return list;
@@ -877,7 +1169,7 @@ export function IndianOceanBiome({ vis, isPaused, surfaceTextures }) {
         dummy.scale.set(...item.scale);
         dummy.updateMatrix();
         mesh.setMatrixAt(i, dummy.matrix);
-        tmpColor.copy(bleached).lerp(item.baseColor, vit);
+        tmpColor.copy(bleached).lerp(item.baseColor, 0.38 + 0.62 * vit);
         mesh.setColorAt(i, tmpColor);
       }
       mesh.instanceMatrix.needsUpdate = true;
@@ -885,7 +1177,16 @@ export function IndianOceanBiome({ vis, isPaused, surfaceTextures }) {
     };
     applyCoral(coralRef.current, coralData.moundItems);
     applyCoral(tableCoralRef.current, coralData.tableItems);
-  }, [palms, bushes, coralData, vis.coral_vitality, vis.vegetation_health, dummy, bleached, tmpColor]);
+    applyCoral(branchCoralRef.current, coralData.branchItems);
+    applyCoral(spongeCoralRef.current, coralData.spongeItems);
+
+    if (fishRef.current) {
+      for (let i = 0; i < fishSchool.length; i++) {
+        fishRef.current.setColorAt(i, fishSchool[i].color);
+      }
+      if (fishRef.current.instanceColor) fishRef.current.instanceColor.needsUpdate = true;
+    }
+  }, [palms, bushes, coralData, fishSchool, vis.coral_vitality, vis.vegetation_health, dummy, bleached, tmpColor]);
 
   useEffect(() => {
     return () => {
@@ -896,9 +1197,11 @@ export function IndianOceanBiome({ vis, isPaused, surfaceTextures }) {
       bushGeo.dispose();
       moundCoralGeo.dispose();
       tableCoralGeo.dispose();
+      branchCoralGeo.dispose();
+      spongeCoralGeo.dispose();
       fishGeo.dispose();
     };
-  }, [seabedGeo, seabedMaterial, palmTrunkGeo, palmFrondGeo, bushGeo, moundCoralGeo, tableCoralGeo, fishGeo]);
+  }, [seabedGeo, seabedMaterial, palmTrunkGeo, palmFrondGeo, bushGeo, moundCoralGeo, tableCoralGeo, branchCoralGeo, spongeCoralGeo, fishGeo]);
 
   useFrame(({ clock }) => {
     if (isPaused) return;
@@ -912,12 +1215,12 @@ export function IndianOceanBiome({ vis, isPaused, surfaceTextures }) {
       for (let i = 0; i < activeFish; i++) {
         const f = fishSchool[i];
         const ang = t * f.speed + f.phase;
-        const x = -8.0 + Math.cos(ang) * f.radius;
-        const z = -8.0 + Math.sin(ang) * f.radius * 0.78;
-        const y = f.y + Math.sin(t * 2.1 + f.phase) * 0.18;
+        const x = f.cx + Math.cos(ang) * f.radius;
+        const z = f.cz + Math.sin(ang) * f.radius * 0.78;
+        const y = f.y + Math.sin(t * 2.1 + f.phase) * 0.22;
         dummy.position.set(x, y, z);
         dummy.rotation.set(0, -ang, Math.sin(t * 9 + f.phase) * 0.08);
-        dummy.scale.set(1, 1, 1);
+        dummy.scale.set(f.scale, f.scale, f.scale);
         dummy.updateMatrix();
         fishRef.current.setMatrixAt(i, dummy.matrix);
       }
@@ -930,46 +1233,56 @@ export function IndianOceanBiome({ vis, isPaused, surfaceTextures }) {
   const bushArgs = useMemo(() => [bushGeo, null, bushes.length], [bushGeo, bushes.length]);
   const coralArgs = useMemo(() => [moundCoralGeo, null, coralData.moundItems.length], [moundCoralGeo, coralData.moundItems.length]);
   const tableCoralArgs = useMemo(() => [tableCoralGeo, null, coralData.tableItems.length], [tableCoralGeo, coralData.tableItems.length]);
+  const branchCoralArgs = useMemo(() => [branchCoralGeo, null, coralData.branchItems.length], [branchCoralGeo, coralData.branchItems.length]);
+  const spongeCoralArgs = useMemo(() => [spongeCoralGeo, null, coralData.spongeItems.length], [spongeCoralGeo, coralData.spongeItems.length]);
   const fishArgs = useMemo(() => [fishGeo, null, fishSchool.length], [fishGeo, fishSchool.length]);
 
   return (
     <group>
       <mesh geometry={seabedGeo} material={seabedMaterial} receiveShadow />
 
-      {/* Coastal Coconut Palms & Tropical Foliage */}
-      <instancedMesh ref={palmTrunkRef} args={palmTrunkArgs} frustumCulled={false} castShadow>
+      {/* Coastal Coconut Palms & Tropical Foliage (hidden in pure deep underwater view) */}
+      <instancedMesh ref={palmTrunkRef} args={palmTrunkArgs} visible={!isUnderwater} frustumCulled={false} castShadow>
         <meshStandardMaterial map={surfaceTextures.barkAlbedo} roughness={0.92} />
       </instancedMesh>
-      <instancedMesh ref={palmFrondRef} args={palmFrondArgs} frustumCulled={false} castShadow receiveShadow>
+      <instancedMesh ref={palmFrondRef} args={palmFrondArgs} visible={!isUnderwater} frustumCulled={false}>
         <meshStandardMaterial
           color={vis.vegetation_health > 0.45 ? "#388034" : "#9e8541"}
           roughness={0.72}
           side={THREE.DoubleSide}
         />
       </instancedMesh>
-      <instancedMesh ref={bushRef} args={bushArgs} frustumCulled={false} castShadow receiveShadow>
+      <instancedMesh ref={bushRef} args={bushArgs} visible={!isUnderwater} frustumCulled={false}>
         <meshStandardMaterial map={surfaceTextures.grassAlbedo} roughness={0.86} />
       </instancedMesh>
 
-      {/* Underwater Coral Colonies & Schooling Fish */}
-      <instancedMesh ref={coralRef} args={coralArgs} frustumCulled={false} castShadow receiveShadow>
-        <meshStandardMaterial normalMap={surfaceTextures.rockNormal} roughness={0.78} />
+      {/* Underwater Multi-Species Coral Reef & Schooling Tropical Fish */}
+      <instancedMesh ref={coralRef} args={coralArgs} frustumCulled={false} receiveShadow>
+        <meshStandardMaterial normalMap={surfaceTextures.rockNormal} roughness={0.76} />
       </instancedMesh>
-      <instancedMesh ref={tableCoralRef} args={tableCoralArgs} frustumCulled={false} castShadow receiveShadow>
+      <instancedMesh ref={tableCoralRef} args={tableCoralArgs} frustumCulled={false} receiveShadow>
+        <meshStandardMaterial normalMap={surfaceTextures.rockNormal} roughness={0.7} />
+      </instancedMesh>
+      <instancedMesh ref={branchCoralRef} args={branchCoralArgs} frustumCulled={false} receiveShadow>
         <meshStandardMaterial normalMap={surfaceTextures.rockNormal} roughness={0.72} />
       </instancedMesh>
+      <instancedMesh ref={spongeCoralRef} args={spongeCoralArgs} frustumCulled={false} receiveShadow>
+        <meshStandardMaterial normalMap={surfaceTextures.rockNormal} roughness={0.74} />
+      </instancedMesh>
       <instancedMesh ref={fishRef} args={fishArgs} frustumCulled={false}>
-        <meshStandardMaterial color="#f59e0b" roughness={0.35} metalness={0.25} />
+        <meshStandardMaterial roughness={0.32} metalness={0.18} />
       </instancedMesh>
 
-      {/* Crystal-clear shallow turquoise lagoon water */}
+      {isUnderwater && <UnderwaterGodRays isPaused={isPaused} />}
+
+      {/* Sunlit ocean surface ceiling & shallow turquoise lagoon water */}
       <RealisticWater
         waterNormal={surfaceTextures.waterNormal}
         size={180}
-        segments={88}
+        segments={72}
         baseY={0}
-        color="#2cd4bf"
-        opacity={0.38}
+        color={isUnderwater ? "#38bdf8" : "#2cd4bf"}
+        opacity={isUnderwater ? 0.56 : 0.38}
         roughness={0.05}
         swellScale={vis.tidal_swell_scale * 0.65}
         windIntensity={vis.wind_intensity * 0.7}
@@ -1039,7 +1352,7 @@ export function PacificCoastBiome({ vis, isPaused, surfaceTextures }) {
 
   const coastGeo = useMemo(() => {
     const size = 180;
-    const g = new THREE.PlaneGeometry(size, size, 176, 176);
+    const g = new THREE.PlaneGeometry(size, size, 112, 112);
     g.rotateX(-Math.PI / 2);
     const pos = g.attributes.position;
 

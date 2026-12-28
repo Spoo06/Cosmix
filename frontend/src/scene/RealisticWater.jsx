@@ -46,17 +46,13 @@ export function RealisticWater({
 
   const material = useMemo(() => {
     const u = uniformsRef.current;
-    const mat = new THREE.MeshPhysicalMaterial({
+    const mat = new THREE.MeshStandardMaterial({
       color,
       normalMap: clonedNormal,
-      normalScale: new THREE.Vector2(0.55 + windIntensity * 0.5, 0.55 + windIntensity * 0.5),
+      normalScale: new THREE.Vector2(0.5 + windIntensity * 0.45, 0.5 + windIntensity * 0.45),
       roughness,
-      metalness: 0.04,
-      ior,
-      reflectivity,
-      clearcoat: 0.95,
-      clearcoatRoughness: 0.06,
-      envMapIntensity: 1.55,
+      metalness: 0.14,
+      envMapIntensity: Math.min(1.25, reflectivity * 1.15),
       transparent: true,
       opacity,
       side: doubleSide ? THREE.DoubleSide : THREE.FrontSide,

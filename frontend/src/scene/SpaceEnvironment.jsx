@@ -281,8 +281,8 @@ export function SpaceEnvironment({ orbit, sunPosition = SUN_POSITION }) {
         intensity={solarMetrics.intensity}
         color={solarMetrics.color}
         castShadow
-        shadow-mapSize-width={2048}
-        shadow-mapSize-height={2048}
+        shadow-mapSize-width={1024}
+        shadow-mapSize-height={1024}
         shadow-camera-near={2}
         shadow-camera-far={45}
         shadow-camera-left={-5}

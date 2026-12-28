@@ -180,7 +180,7 @@ export function EarthConsequenceLayers({
         const mesh = lunarBulgeRefs.current[idx];
         if (mesh) {
           const angle = moonAnglesRef.current[idx] ?? -0.58 + idx * 2.1;
-          mesh.rotation.y = -angle;
+          mesh.rotation.y = -(angle - profile.yawOffset);
         }
       });
     }

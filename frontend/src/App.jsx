@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { computeRegionalImpacts, DEFAULT_PLANET_STATE, GEOGRAPHICAL_LOCATIONS } from "./state/planetDefaults";
 import { MODEL_TIME_MILESTONES } from "./state/earthConsequences";
 import { PlanetaryScene } from "./scene/PlanetaryScene";
@@ -9,6 +9,7 @@ import { LeftPanel } from "./components/LeftPanel";
 import { RightPanel } from "./components/RightPanel";
 import { RegionalPanel } from "./components/RegionalPanel";
 import { EarthConsequencePanel } from "./components/EarthConsequencePanel";
+import { TidalLab } from "./components/TidalLab";
 import { TimelineBar } from "./components/TimelineBar";
 
 const INITIAL_CONSEQUENCE_LAYERS = {
@@ -103,6 +104,7 @@ export default function App() {
     setExploreMode("orbit");
   }, []);
 
+  const moonAnglesRef = useRef([]);
   const simTimerRef = useRef(null);
   const simSeqRef = useRef(0);
 
@@ -251,6 +253,8 @@ export default function App() {
     (updater, { immediate = false } = {}) => {
       setExperimentError(null);
       setPreviewBaseline(false);
+      setExperimentResult(null);
+      setSimSnapshot(null);
       setPlanetState((prev) => {
         const next = typeof updater === "function" ? updater(prev) : updater;
         scheduleSimulate(next, immediate);
@@ -369,7 +373,10 @@ export default function App() {
   const displayedPhysics =
     isConsequenceMode && previewBaseline ? null : activePhysics;
 
-  const regionalImpacts = computeRegionalImpacts(displayedPlanetState, displayedPhysics);
+  const regionalImpacts = useMemo(
+    () => computeRegionalImpacts(displayedPlanetState, displayedPhysics),
+    [displayedPlanetState, displayedPhysics]
+  );
   const activeRegionData = regionalImpacts[activeRegionId] || regionalImpacts.arctic;
   const regionViewpoints = SURFACE_VIEWPOINTS_BY_REGION[activeRegionId] || SURFACE_VIEWPOINTS_BY_REGION.arctic;
 
@@ -399,6 +406,7 @@ export default function App() {
         />
       ) : (
         <PlanetaryScene
+          moonAnglesRef={moonAnglesRef}
           planetState={displayedPlanetState}
           physicsSummary={displayedPhysics}
           showOrbits={showOrbits}
@@ -458,16 +466,10 @@ export default function App() {
         onTogglePanels={() => setPanelsVisible((v) => !v)}
         planetLabel={displayedPlanetState.label}
         timeMyr={displayedPlanetState.time_myr}
-        backendHealth={backendHealth}
-        isSimulating={isSimulating || isRunningExperiment}
         exploreMode={exploreMode}
         showWildlife={showWildlife}
         onToggleWildlife={() => setShowWildlife((v) => !v)}
         onReturnToOrbit={handleReturnToOrbit}
-        xrState={xrState}
-        onStartVR={() => handleStartXR("immersive-vr")}
-        onStartAR={() => handleStartXR("immersive-ar")}
-        onExitXR={handleExitXR}
       />
 
       {/* Surface Biome Viewpoint & Region Strip when inside an Earth environment */}
@@ -585,6 +587,16 @@ export default function App() {
             />
           )}
         </>
+      )}
+
+      {!isCompareMode && exploreMode === "orbit" && (
+        <TidalLab
+          planetState={displayedPlanetState}
+          moonAnglesRef={moonAnglesRef}
+          seasonAngleDeg={isConsequenceMode ? seasonAngleDeg : null}
+          isPaused={isPaused}
+          onUpdatePlanetState={handleUpdatePlanetState}
+        />
       )}
 
       <TimelineBar

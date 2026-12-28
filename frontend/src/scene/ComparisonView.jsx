@@ -76,7 +76,7 @@ export function ComparisonView({
         </div>
         <Canvas
           shadows
-          dpr={[1, 2]}
+          dpr={[1, 1.35]}
           camera={{ position: [0.42, 0.56, 2.95], fov: 40, near: 0.1, far: 200 }}
           gl={{ antialias: true, toneMapping: THREE.ACESFilmicToneMapping, toneMappingExposure: 1.08 }}
         >
@@ -136,7 +136,7 @@ export function ComparisonView({
         </div>
         <Canvas
           shadows
-          dpr={[1, 2]}
+          dpr={[1, 1.35]}
           camera={{ position: [0.42, 0.56, 2.95], fov: 40, near: 0.1, far: 200 }}
           gl={{ antialias: true, toneMapping: THREE.ACESFilmicToneMapping, toneMappingExposure: 1.08 }}
         >

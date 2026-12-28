@@ -1,5 +1,5 @@
 /**
- * Top navigation, active scenario readout, simulation status, and global view controls.
+ * Top navigation, active scenario readout, and global view controls.
  */
 export function TopBar({
   activeTab,
@@ -10,33 +10,11 @@ export function TopBar({
   onTogglePanels,
   planetLabel = "Present-Day Earth",
   timeMyr = 0,
-  backendHealth = { checked: false, online: false, mcp_tool_count: 0 },
-  isSimulating = false,
   exploreMode = "orbit",
   showWildlife = true,
   onToggleWildlife,
   onReturnToOrbit,
-  xrState,
-  onStartVR,
-  onStartAR,
-  onExitXR,
 }) {
-  const statusState = isSimulating
-    ? "busy"
-    : !backendHealth.checked
-      ? "checking"
-      : backendHealth.online
-        ? "online"
-        : "offline";
-
-  const statusText = isSimulating
-    ? "Simulating Physics"
-    : !backendHealth.checked
-      ? "Connecting Engine"
-      : backendHealth.online
-        ? `Engine Online · ${backendHealth.mcp_tool_count || 0} MCP`
-        : "3D Preview Mode";
-
   return (
     <header className="cosmix-topbar">
       <div className="cosmix-brand">
@@ -81,13 +59,6 @@ export function TopBar({
           </button>
           <button
             type="button"
-            className={`cosmix-nav-btn ${activeTab === "experiments" ? "is-active" : ""}`}
-            onClick={() => onSelectTab("experiments")}
-          >
-            Experiments
-          </button>
-          <button
-            type="button"
             className={`cosmix-nav-btn ${activeTab === "compare" ? "is-active" : ""}`}
             onClick={() => onSelectTab("compare")}
           >
@@ -105,18 +76,6 @@ export function TopBar({
       </div>
 
       <div className="cosmix-top-actions">
-        <div
-          className={`cosmix-status-pill is-${statusState}`}
-          title={
-            backendHealth.online
-              ? "Connected to FastAPI Python simulation & MCP server"
-              : "Backend offline — interactive 3D controls remain active"
-          }
-        >
-          <span className="cosmix-status-dot" aria-hidden="true" />
-          <span>{statusText}</span>
-        </div>
-
         {exploreMode === "surface" && (
           <>
             <button
@@ -134,36 +93,6 @@ export function TopBar({
               title="Toggle habitat wildlife"
             >
               Wildlife
-            </button>
-          </>
-        )}
-
-        {xrState?.active ? (
-          <button
-            type="button"
-            className="cosmix-pill-btn is-on"
-            onClick={onExitXR}
-            title="Exit WebXR session"
-          >
-            Exit {xrState.mode === "ar" ? "AR" : "VR"}
-          </button>
-        ) : (
-          <>
-            <button
-              type="button"
-              className="cosmix-pill-btn"
-              onClick={onStartVR}
-              title="Launch immersive WebXR VR session"
-            >
-              VR
-            </button>
-            <button
-              type="button"
-              className="cosmix-pill-btn"
-              onClick={onStartAR}
-              title="Launch WebXR AR passthrough session"
-            >
-              AR
             </button>
           </>
         )}

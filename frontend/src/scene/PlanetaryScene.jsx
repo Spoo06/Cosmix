@@ -35,9 +35,9 @@ export function PlanetaryScene({
   showMarkers = true,
   onXRReady,
   onXRStateChange,
+  moonAnglesRef,
 }) {
   const textures = useMemo(() => getRealPlanetaryTextures(), []);
-  const moonAnglesRef = useRef([]);
 
   const sunPosition = useMemo(() => {
     if (seasonAngleDeg === null || seasonAngleDeg === undefined) {
@@ -63,7 +63,7 @@ export function PlanetaryScene({
     <div className="cosmix-canvas-wrap">
       <Canvas
         shadows
-        dpr={[1, 2]}
+        dpr={[1, 1.5]}
         camera={{
           position: CAMERA_PRESETS.overview.position,
           fov: 40,

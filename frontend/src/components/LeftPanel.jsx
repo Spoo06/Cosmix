@@ -51,7 +51,7 @@ export function LeftPanel({
     onUpdatePlanetState(
       (prev) => ({
         ...prev,
-        label: prev.label === "Present-Day Earth" ? "Custom Earth" : prev.label,
+        label: prev.label === "Present-Day Earth" ? "Custom Earth" : "One-Moon Earth",
         experiment_tags: ["custom"],
         rotation: { ...prev.rotation, ...patch },
       }),

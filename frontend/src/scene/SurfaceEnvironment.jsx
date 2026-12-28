@@ -1,3 +1,5 @@
+import { TerrainDetail, season as season_ } from "./TerrainDetail";
+import { seasonalSun } from "../state/seasons";
 import { Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { Canvas, useFrame, useThree } from "@react-three/fiber";
 import { Html, OrbitControls } from "@react-three/drei";
@@ -36,64 +38,45 @@ const SKY_VERTEX = /* glsl */ `
 `;
 
 const SKY_FRAGMENT = /* glsl */ `
-  uniform vec3 uSunDir;
-  uniform vec3 uZenithColor;
-  uniform vec3 uHorizonColor;
-  uniform vec3 uSunGlowColor;
-  uniform float uSolarScale;
-  uniform float uCloudDensity;
-  uniform float uTime;
+  uniform vec3 uSunDir, uZenithColor, uHorizonColor, uSunGlowColor;
+  uniform float uSolarScale, uCloudDensity, uTime, uIsUnderwater;
   varying vec3 vWorldDir;
-
-  float hash21(vec2 p) {
-    p = fract(p * vec2(123.34, 456.21));
-    p += dot(p, p + 45.32);
-    return fract(p.x * p.y);
-  }
-
-  float noise2d(vec2 p) {
-    vec2 i = floor(p);
-    vec2 f = fract(p);
-    f = f * f * (3.0 - 2.0 * f);
-    float a = hash21(i);
-    float b = hash21(i + vec2(1.0, 0.0));
-    float c = hash21(i + vec2(0.0, 1.0));
-    float d = hash21(i + vec2(1.0, 1.0));
-    return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
-  }
-
-  float fbmSky(vec2 p) {
-    float v = 0.0;
-    float a = 0.5;
-    for (int i = 0; i < 4; i++) {
-      v += a * noise2d(p);
-      p *= 2.04;
-      a *= 0.5;
+  float h(vec2 p){ return fract(sin(dot(p, vec2(127.1,311.7))) * 43758.5453); }
+  float n(vec2 p){ vec2 i=floor(p), f=fract(p); f=f*f*(3.0-2.0*f);
+    return mix(mix(h(i),h(i+vec2(1,0)),f.x), mix(h(i+vec2(0,1)),h(i+vec2(1,1)),f.x), f.y); }
+  float fbm(vec2 p){ float v=0.0, a=0.5; for(int i=0;i<4;i++){ v+=a*n(p); p=p*2.03+17.1; a*=0.5; } return v; }
+  void main(){
+    vec3 d = normalize(vWorldDir), sun = normalize(uSunDir);
+    if (uIsUnderwater > 0.5) {
+      float upY = clamp(d.y * 0.5 + 0.5, 0.0, 1.0);
+      vec3 abyss = vec3(0.008, 0.05, 0.16);
+      vec3 midSea = vec3(0.018, 0.21, 0.44);
+      vec3 shallowTurq = vec3(0.07, 0.56, 0.76);
+      vec3 sunlitWindow = vec3(0.45, 0.94, 0.98);
+      vec3 col = mix(abyss, midSea, smoothstep(0.05, 0.54, upY));
+      col = mix(col, shallowTurq, smoothstep(0.48, 0.80, upY));
+      float snell = smoothstep(0.42, 0.95, d.y);
+      float caustics = fbm(d.xz * 8.0 + vec2(uTime * 0.22, -uTime * 0.16));
+      col = mix(col, sunlitWindow, snell * (0.42 + caustics * 0.48));
+      gl_FragColor = vec4(col, 1.0);
+      #include <tonemapping_fragment>
+      #include <colorspace_fragment>
+      return;
     }
-    return v;
-  }
-
-  void main() {
-    vec3 dir = normalize(vWorldDir);
-    float h = clamp(dir.y, 0.0, 1.0);
-    vec3 sky = mix(uHorizonColor, uZenithColor, smoothstep(0.0, 0.72, pow(h, 0.78)));
-
-    float sunDot = max(0.0, dot(dir, normalize(uSunDir)));
-    float mie = pow(sunDot, 5.0) * 0.45 + pow(sunDot, 120.0 / max(0.45, uSolarScale)) * 1.35;
-    sky += uSunGlowColor * mie;
-
-    if (dir.y > 0.03 && uCloudDensity > 0.02) {
-      vec2 cloudUV = dir.xz / (dir.y + 0.14) * 1.35 + vec2(uTime * 0.012, uTime * 0.005);
-      float c = fbmSky(cloudUV);
-      float coverage = mix(0.62, 0.34, clamp(uCloudDensity, 0.0, 1.0));
-      float cloudAlpha = smoothstep(coverage, coverage + 0.28, c) * smoothstep(0.03, 0.22, dir.y);
-      vec3 cloudBright = mix(vec3(0.92, 0.95, 0.99), uSunGlowColor, pow(sunDot, 2.6) * 0.55);
-      vec3 cloudShadow = uHorizonColor * 0.78;
-      vec3 cloudCol = mix(cloudShadow, cloudBright, smoothstep(0.35, 0.85, c));
-      sky = mix(sky, cloudCol, cloudAlpha * 0.78);
-    }
-
-    gl_FragColor = vec4(sky, 1.0);
+    float up = max(d.y, 0.0), mu = max(dot(d, sun), 0.0);
+    vec3 col = mix(uHorizonColor, uZenithColor, pow(up, 0.45));
+    col += uSunGlowColor * (pow(mu, 8.0)*0.22 + pow(mu, 64.0)*0.45);
+    col += uSunGlowColor * smoothstep(0.99985 - 0.00008*uSolarScale, 0.99995, mu) * 8.0;
+    vec2 p = d.xz / (up + 0.12) * 1.4 + vec2(uTime*0.006, 0.0);
+    float base = fbm(p + fbm(p*1.7)*0.8);
+    float cover = smoothstep(0.78 - uCloudDensity*0.45, 0.95 - uCloudDensity*0.3, base);
+    float lit = clamp((base - fbm(p + sun.xz*0.18))*3.0 + 0.6, 0.0, 1.0);
+    vec3 cloud = mix(uHorizonColor*0.62, uSunGlowColor*1.1, lit) + uSunGlowColor*pow(mu,12.0)*0.35;
+    col = mix(col, cloud, cover * smoothstep(0.01, 0.16, d.y) * 0.92);
+    col = mix(uHorizonColor, col, smoothstep(-0.05, 0.08, d.y));
+    gl_FragColor = vec4(col, 1.0);
+    #include <tonemapping_fragment>
+    #include <colorspace_fragment>
   }
 `;
 
@@ -105,7 +88,7 @@ export const SURFACE_VIEWPOINTS_BY_REGION = {
   },
   indian_ocean: {
     surface: { label: "Lagoon & Beach", pos: [14.5, 4.4, 17.5], target: [-6.0, 0.6, -14] },
-    underwater: { label: "Underwater Reef", pos: [-5.5, -1.7, 3.5], target: [-8.0, -3.1, -8] },
+    underwater: { label: "Underwater Reef", pos: [-4.0, -2.0, 2.8], target: [-8.5, -2.3, -10.5] },
     cosmos: { label: "Sky & Cosmos", pos: [2.0, 3.2, 12.0], target: [-2.0, 11.0, -24] },
   },
   himalayas: {
@@ -114,8 +97,8 @@ export const SURFACE_VIEWPOINTS_BY_REGION = {
     cosmos: { label: "Sky & Cosmos", pos: [-4.0, 7.2, 16.0], target: [2.0, 14.0, -24] },
   },
   amazon: {
-    canopy: { label: "Sunset River", pos: [0.8, 17.5, 26.5], target: [0.0, 3.8, -34] },
-    river: { label: "River Basin", pos: [-1.5, 3.6, 14.0], target: [0.5, 1.8, -22] },
+    canopy: { label: "Sunset River", pos: [1.8, 12.5, 24.5], target: [-0.8, 1.2, -28] },
+    river: { label: "River Basin", pos: [5.4, 4.2, 16.2], target: [-1.8, 1.2, -18] },
     cosmos: { label: "Sky & Cosmos", pos: [-4.5, 5.5, 14.0], target: [2.0, 12.5, -24] },
   },
   pacific_coast: {
@@ -150,11 +133,14 @@ export function SurfaceEnvironment({
   const regionId = regionData.region_id || "arctic";
   const isUnderwater = regionId === "indian_ocean" && surfaceViewpoint === "underwater";
 
-  // Amazon uses low golden sunset sun angle (~9 deg) straight over the river horizon
+  const [season, setSeason] = useState("june");
+  const sky = seasonalSun(regionData.latitude_deg, planetState.rotation?.axial_tilt_deg ?? 23.439, season);
+  season_.uSnow.value = sky.snow;
+  season_.uDry.value = sky.dry;
   const effElevDeg =
     regionId === "amazon"
-      ? THREE.MathUtils.clamp((vis.solar_elevation_deg || 45) * 0.2, 8.5, 16.0)
-      : vis.solar_elevation_deg || 24;
+      ? THREE.MathUtils.clamp(sky.noon * 0.3, -6, 30)
+      : THREE.MathUtils.clamp(sky.noon, -6, 65);
   const elevRad = THREE.MathUtils.degToRad(effElevDeg);
   const sunVec = useMemo(() => {
     const az = regionId === "amazon" ? 0.0 : -0.35;
@@ -167,9 +153,17 @@ export function SurfaceEnvironment({
 
   return (
     <div className="cosmix-canvas-wrap">
+      <div style={{ position: "absolute", top: "8.4rem", left: "50%", transform: "translateX(-50%)", zIndex: 5,
+        padding: 8, borderRadius: 10, background: "rgba(8,15,30,0.85)", color: "#e2e8f0", fontSize: 12, textAlign: "center" }}>
+        {[["june", "June"], ["equinox", "Equinox"], ["december", "December"]].map(([key, text]) => (
+          <button key={key} type="button" className={`cosmix-layer-chip ${season === key ? "is-on" : ""}`}
+            onClick={() => setSeason(key)}>{text}</button>
+        ))}
+        <div>Daylight {sky.hoursFraction === 0 ? "none (polar night)" : sky.hoursFraction === 1 ? "all day (midnight sun)" : `${Math.round(sky.hoursFraction * 100)}% of the day`} · noon sun {Math.round(sky.noon)}°</div>
+      </div>
       <Canvas
         shadows
-        dpr={[1, 2]}
+        dpr={[1, 1.25]}
         camera={{
           position: (
             SURFACE_VIEWPOINTS_BY_REGION[regionId]?.[surfaceViewpoint] ||
@@ -186,6 +180,8 @@ export function SurfaceEnvironment({
           toneMappingExposure: 1.04,
         }}
       >
+        <TerrainDetail regionId={regionId} />
+        <Exposure value={isUnderwater ? 0.72 : 0.22 + 0.82 * Math.min(1, sky.insolation / 0.7)} />
         <XRBridge onXRReady={onXRReady} onXRStateChange={onXRStateChange} />
         <PerfSampler />
 
@@ -208,7 +204,7 @@ export function SurfaceEnvironment({
               surfaceTextures={surfaceTextures}
             />
             <ArcticOceanAndSeaIce
-              iceCover={vis.ice_cover_fraction}
+              iceCover={THREE.MathUtils.clamp((vis.ice_cover_fraction) + (0.7 - sky.insolation) * 0.6, 0.03, 1)}
               tidalSwell={vis.tidal_swell_scale}
               windIntensity={vis.wind_intensity}
               isPaused={isPaused}
@@ -221,7 +217,12 @@ export function SurfaceEnvironment({
         )}
         {regionId === "indian_ocean" && (
           <>
-            <IndianOceanBiome vis={vis} isPaused={isPaused} surfaceTextures={surfaceTextures} />
+            <IndianOceanBiome
+              vis={vis}
+              isPaused={isPaused}
+              isUnderwater={isUnderwater}
+              surfaceTextures={surfaceTextures}
+            />
             <Suspense fallback={null}>
               <IndianOceanWildlife coralVitality={vis.coral_vitality} isPaused={isPaused} visible={showWildlife} />
             </Suspense>
@@ -260,7 +261,7 @@ export function SurfaceEnvironment({
           isPaused={isPaused}
         />
 
-        <InWorldAnnotations regionData={regionData} vis={vis} planetState={planetState} />
+        <InWorldAnnotations regionData={regionData} vis={vis} planetState={planetState} isUnderwater={isUnderwater} />
 
         <SurfaceCameraController
           regionId={regionId}
@@ -270,6 +271,14 @@ export function SurfaceEnvironment({
       </Canvas>
     </div>
   );
+}
+
+function Exposure({ value }) {
+  const gl = useThree((s) => s.gl);
+  useEffect(() => {
+    gl.toneMappingExposure = value;
+  }, [gl, value]);
+  return null;
 }
 
 function BiomeSkyAndLighting({
@@ -283,14 +292,14 @@ function BiomeSkyAndLighting({
   arMode,
 }) {
   const { gl, scene } = useThree();
-  const sunPos = sunVec.clone().multiplyScalar(92);
+  const sunPos = useMemo(() => sunVec.clone().multiplyScalar(92), [sunVec]);
 
   const skyPalette = useMemo(() => {
     const palettes = {
-      arctic: { zenith: "#78a6cc", horizon: "#dfecf5", fog: "#cfe2ef", sunGlow: "#fff7e6", lightCol: "#fffaf0" },
+      arctic: { zenith: "#3f72a8", horizon: "#d5e0e8", fog: "#bdd0de", sunGlow: "#fff7e6", lightCol: "#fffaf0" },
       indian_ocean: { zenith: "#1b74bc", horizon: "#cbe9fa", fog: "#a5d8f2", sunGlow: "#fff4d6", lightCol: "#fff5e0" },
       himalayas: { zenith: "#0d3678", horizon: "#9ec2ea", fog: "#5e83b8", sunGlow: "#fff5df", lightCol: "#fff8eb" },
-      amazon: { zenith: "#5c605c", horizon: "#f7a236", fog: "#dc8a38", sunGlow: "#ffcc70", lightCol: "#ffd291" },
+      amazon: { zenith: "#4f86b8", horizon: "#f3d3a0", fog: "#c9c4a4", sunGlow: "#ffcc70", lightCol: "#ffd291" },
       pacific_coast: { zenith: "#366fa8", horizon: "#c7dfef", fog: "#9db9ce", sunGlow: "#fff5e0", lightCol: "#fff6e5" },
     };
     return palettes[regionId] || palettes.arctic;
@@ -301,24 +310,27 @@ function BiomeSkyAndLighting({
     const envScene = new THREE.Scene();
     envScene.background = new THREE.Color(isUnderwater ? "#073b56" : skyPalette.horizon);
 
-    const upper = new THREE.Mesh(
-      new THREE.SphereGeometry(20, 16, 16),
-      new THREE.MeshBasicMaterial({
-        color: new THREE.Color(isUnderwater ? "#0c4a6e" : skyPalette.zenith),
-        side: THREE.BackSide,
-      })
-    );
-    envScene.add(upper);
+    const upperGeo = new THREE.SphereGeometry(20, 16, 16);
+    const upperMat = new THREE.MeshBasicMaterial({
+      color: new THREE.Color(isUnderwater ? "#0ea5e9" : skyPalette.zenith),
+      side: THREE.BackSide,
+    });
+    envScene.add(new THREE.Mesh(upperGeo, upperMat));
 
-    const sunBounce = new THREE.Mesh(
-      new THREE.SphereGeometry(2.8, 12, 12),
-      new THREE.MeshBasicMaterial({ color: new THREE.Color(skyPalette.sunGlow).multiplyScalar(3.4) })
-    );
+    const bounceGeo = new THREE.SphereGeometry(2.8, 12, 12);
+    const bounceMat = new THREE.MeshBasicMaterial({
+      color: new THREE.Color(skyPalette.sunGlow).multiplyScalar(3.4),
+    });
+    const sunBounce = new THREE.Mesh(bounceGeo, bounceMat);
     sunBounce.position.copy(sunVec).multiplyScalar(15);
     envScene.add(sunBounce);
 
     const rt = pmrem.fromScene(envScene, 0.05);
     scene.environment = rt.texture;
+    upperGeo.dispose();
+    upperMat.dispose();
+    bounceGeo.dispose();
+    bounceMat.dispose();
 
     return () => {
       scene.environment = null;
@@ -341,9 +353,10 @@ function BiomeSkyAndLighting({
       uSunGlowColor: { value: new THREE.Color(skyPalette.sunGlow) },
       uSolarScale: { value: vis.solar_apparent_scale },
       uCloudDensity: { value: vis.cloud_density ?? 0.45 },
+      uIsUnderwater: { value: isUnderwater ? 1.0 : 0.0 },
       uTime: { value: 0 },
     };
-  }, [sunVec, skyPalette, vis.melt_water_intensity, vis.solar_apparent_scale, vis.cloud_density]);
+  }, [sunVec, skyPalette, vis.melt_water_intensity, vis.solar_apparent_scale, vis.cloud_density, isUnderwater]);
 
   useFrame((_, delta) => {
     if (!isPaused) {
@@ -351,9 +364,9 @@ function BiomeSkyAndLighting({
     }
   });
 
-  const fogColor = isUnderwater ? "#073b56" : skyPalette.fog;
+  const fogColor = isUnderwater ? "#032d54" : skyPalette.fog;
   const fogDensity = isUnderwater
-    ? 0.03
+    ? 0.036
     : (regionId === "pacific_coast" ? 0.0086 : 0.0068) + vis.cloud_density * 0.0036;
   const rings = planetState.rings;
   const moons = planetState.moons || [];
@@ -377,11 +390,11 @@ function BiomeSkyAndLighting({
 
       <directionalLight
         position={sunPos.toArray()}
-        intensity={(regionId === "indian_ocean" ? 2.15 : 2.85) + vis.solar_apparent_scale * 0.55}
-        color={skyPalette.lightCol}
-        castShadow
-        shadow-mapSize-width={2048}
-        shadow-mapSize-height={2048}
+        intensity={(isUnderwater ? 1.45 : regionId === "indian_ocean" ? 2.15 : 2.85) + (isUnderwater ? 0.25 : vis.solar_apparent_scale * 0.55)}
+        color={isUnderwater ? "#67e8f9" : skyPalette.lightCol}
+        castShadow={!isUnderwater}
+        shadow-mapSize-width={512}
+        shadow-mapSize-height={512}
         shadow-camera-near={10}
         shadow-camera-far={200}
         shadow-camera-left={-55}
@@ -389,16 +402,18 @@ function BiomeSkyAndLighting({
         shadow-camera-top={55}
         shadow-camera-bottom={-55}
         shadow-bias={-0.0003}
+        shadow-normalBias={0.04}
+        shadow-radius={2}
       />
       <ambientLight
-        intensity={isUnderwater ? 0.46 : regionId === "amazon" ? 0.68 : 0.4}
-        color={isUnderwater ? "#38bdf8" : regionId === "amazon" ? "#fde68a" : "#93c5fd"}
+        intensity={isUnderwater ? 0.18 : regionId === "amazon" ? 0.72 : 0.26}
+        color={isUnderwater ? "#0369a1" : regionId === "amazon" ? "#fde68a" : "#93c5fd"}
       />
       <hemisphereLight
         args={[
-          skyPalette.horizon,
-          regionId === "amazon" ? "#2d5a27" : "#1e293b",
-          regionId === "amazon" ? 0.78 : 0.48,
+          isUnderwater ? "#22d3ee" : skyPalette.horizon,
+          isUnderwater ? "#02142b" : regionId === "amazon" ? "#2d5a27" : "#1e293b",
+          isUnderwater ? 0.42 : regionId === "amazon" ? 0.78 : 0.48,
         ]}
       />
 
@@ -475,7 +490,7 @@ function ArcticTerrain({ iceCover, meltIntensity, surfaceTextures }) {
 
   const geometry = useMemo(() => {
     const size = 185;
-    const segs = 160;
+    const segs = 112;
     const geo = new THREE.PlaneGeometry(size, size, segs, segs);
     geo.rotateX(-Math.PI / 2);
 
@@ -548,8 +563,23 @@ function ArcticTerrain({ iceCover, meltIntensity, surfaceTextures }) {
   );
 }
 
+// white snow on top, blue glacial ice on the sides and in the hollows
+function paintIce(g, snowLine = 0.1) {
+  const pos = g.attributes.position, nor = g.attributes.normal, colors = [];
+  const ice = new THREE.Color("#5f9fbd"), snow = new THREE.Color("#ffffff"), c = new THREE.Color();
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i);
+    const streak = fbm2(x * 3.0 + z, y * 9.0, 4);
+    const t = THREE.MathUtils.clamp((y - snowLine) * 2.5 + nor.getY(i) * 0.6 + (streak - 0.5) * 1.6, 0, 1);
+    c.lerpColors(ice, snow, t).multiplyScalar(0.88 + streak * 0.24);
+    colors.push(c.r, c.g, c.b);
+  }
+  g.setAttribute("color", new THREE.Float32BufferAttribute(colors, 3));
+  return g;
+}
+
 function createSeaIceFloeGeo(seed = 1.0) {
-  const g = new THREE.CylinderGeometry(1.0, 1.16, 0.34, 16, 2);
+  const g = new THREE.CylinderGeometry(1.0, 1.07, 0.26, 40, 3);
   const pos = g.attributes.position;
   for (let i = 0; i < pos.count; i++) {
     const x = pos.getX(i);
@@ -561,11 +591,11 @@ function createSeaIceFloeGeo(seed = 1.0) {
     pos.setXYZ(i, x * edgeNoise, y + topBump, z * edgeNoise);
   }
   g.computeVertexNormals();
-  return g;
+  return paintIce(g);
 }
 
 function createGlacialIcebergGeo(seed = 1.0) {
-  const g = new THREE.IcosahedronGeometry(1.0, 3);
+  const g = new THREE.IcosahedronGeometry(1.0, 9);
   const pos = g.attributes.position;
   for (let i = 0; i < pos.count; i++) {
     const x = pos.getX(i);
@@ -574,11 +604,11 @@ function createGlacialIcebergGeo(seed = 1.0) {
     const ridge = ridge2(x * 1.7 + seed, z * 1.7 - seed);
     const crag = fbm2(x * 2.8 + y * 1.5, z * 2.8, 3);
     const yClamp = y > 0.3 ? 0.3 + (y - 0.3) * 0.45 : y;
-    const scale = 0.64 + ridge * 0.58 + crag * 0.26;
+    const scale = 0.64 + ridge * 0.58 + crag * 0.26 + (fbm2(x * 7 + y * 6, z * 7 - y * 5, 3) - 0.5) * 0.14;
     pos.setXYZ(i, x * scale, yClamp * (0.85 + ridge * 0.55), z * scale);
   }
   g.computeVertexNormals();
-  return g;
+  return paintIce(g, -0.05);
 }
 
 /**
@@ -601,7 +631,7 @@ function ArcticOceanAndSeaIce({ iceCover, tidalSwell, windIntensity, isPaused, s
       pos.setXYZ(i, x, y + (y > 0 ? crag * 0.35 : 0), z + (z > 0 ? crag : 0));
     }
     g.computeVertexNormals();
-    return g;
+    return paintIce(g, 0.6);
   }, []);
   const icebergGeos = useMemo(
     () => [createGlacialIcebergGeo(1.7), createGlacialIcebergGeo(4.3), createGlacialIcebergGeo(8.1)],
@@ -700,7 +730,7 @@ function ArcticOceanAndSeaIce({ iceCover, tidalSwell, windIntensity, isPaused, s
       <RealisticWater
         waterNormal={surfaceTextures.waterNormal}
         size={185}
-        segments={96}
+        segments={72}
         baseY={0}
         color="#083b54"
         opacity={0.92}
@@ -713,18 +743,18 @@ function ArcticOceanAndSeaIce({ iceCover, tidalSwell, windIntensity, isPaused, s
       {/* Submerged glowing turquoise ice skirts */}
       <instancedMesh ref={skirtsRef} args={floeArgs} frustumCulled={false}>
         <meshStandardMaterial
-          color="#2dd4bf"
+          color="#4f93a3"
           emissive="#0e7490"
-          emissiveIntensity={0.45}
+          emissiveIntensity={0.06}
           transparent
-          opacity={0.55}
+          opacity={0.38}
           roughness={0.3}
         />
       </instancedMesh>
 
       {/* Surface jagged snow-white ice floes */}
       <instancedMesh ref={floesRef} args={floeArgs} frustumCulled={false} receiveShadow castShadow>
-        <meshStandardMaterial
+        <meshStandardMaterial vertexColors
           color="#edf5fb"
           normalMap={surfaceTextures.iceNormal}
           normalScale={new THREE.Vector2(0.85, 0.85)}
@@ -744,7 +774,7 @@ function ArcticOceanAndSeaIce({ iceCover, tidalSwell, windIntensity, isPaused, s
             castShadow
             receiveShadow
           >
-            <meshPhysicalMaterial
+            <meshPhysicalMaterial vertexColors
               color="#d6eefc"
               emissive="#0c4a6e"
               emissiveIntensity={0.14}
@@ -765,7 +795,7 @@ function ArcticOceanAndSeaIce({ iceCover, tidalSwell, windIntensity, isPaused, s
           castShadow
           receiveShadow
         >
-          <meshPhysicalMaterial
+          <meshPhysicalMaterial vertexColors
             color="#e2f2fc"
             emissive="#0284c7"
             emissiveIntensity={0.16}
@@ -781,54 +811,83 @@ function ArcticOceanAndSeaIce({ iceCover, tidalSwell, windIntensity, isPaused, s
 }
 
 function AtmosphericParticles({ regionId, isUnderwater, windIntensity, iceCover, isPaused }) {
-  const ptsRef = useRef(null);
-  const count = 280;
+  const count = 240;
+  const uniforms = useMemo(
+    () => ({
+      uTime: { value: 0 },
+      uVx: { value: 1.5 },
+      uVy: { value: -0.4 },
+      uMinY: { value: 0.1 },
+      uHeight: { value: 14.0 },
+      uColor: { value: new THREE.Color("#cbd5e1") },
+    }),
+    []
+  );
+
+  useEffect(() => {
+    uniforms.uVx.value = isUnderwater ? 0.45 : 1.4 + windIntensity * 6.5;
+    uniforms.uVy.value = isUnderwater ? 0.55 : -(0.35 + windIntensity * 0.75);
+    uniforms.uMinY.value = isUnderwater ? -5.0 : 0.1;
+    uniforms.uHeight.value = isUnderwater ? 4.75 : 13.9;
+    uniforms.uColor.value.set(
+      isUnderwater
+        ? "#bae6fd"
+        : regionId === "amazon"
+          ? "#fde68a"
+          : iceCover > 0.35
+            ? "#f0f9ff"
+            : "#cbd5e1"
+    );
+  }, [uniforms, isUnderwater, windIntensity, regionId, iceCover]);
 
   const positions = useMemo(() => {
     const arr = new Float32Array(count * 3);
     for (let i = 0; i < count; i++) {
       arr[i * 3] = (hash2(i * 1.1, 2.2) - 0.5) * 44;
-      arr[i * 3 + 1] = isUnderwater ? -5 + hash2(3.3, i * 1.7) * 4.5 : hash2(3.3, i * 1.7) * 14;
+      arr[i * 3 + 1] = isUnderwater ? -5 + hash2(3.3, i * 1.7) * 4.7 : 0.1 + hash2(3.3, i * 1.7) * 13.9;
       arr[i * 3 + 2] = (hash2(i * 2.9, 5.5) - 0.5) * 44;
     }
     return arr;
   }, [isUnderwater]);
 
   useFrame((_, delta) => {
-    if (isPaused || !ptsRef.current) return;
-    const attr = ptsRef.current.geometry.attributes.position;
-    const vx = (isUnderwater ? 0.5 : 1.4 + windIntensity * 6.5) * delta;
-    const vy = (isUnderwater ? 0.7 : -(0.35 + windIntensity * 0.75)) * delta;
-    for (let i = 0; i < count; i++) {
-      let x = attr.getX(i) + vx;
-      let y = attr.getY(i) + vy;
-      if (x > 22) x = -22;
-      if (isUnderwater && y > -0.25) y = -5.0;
-      if (!isUnderwater && y < 0.1) y = 14.0;
-      attr.setXY(i, x, y);
-    }
-    attr.needsUpdate = true;
+    if (!isPaused) uniforms.uTime.value += delta;
   });
 
-  const color = isUnderwater
-    ? "#bae6fd"
-    : regionId === "amazon"
-      ? "#fde68a"
-      : iceCover > 0.35
-        ? "#f0f9ff"
-        : "#cbd5e1";
-
   return (
-    <points ref={ptsRef}>
+    <points frustumCulled={false}>
       <bufferGeometry>
         <bufferAttribute attach="attributes-position" count={count} array={positions} itemSize={3} />
       </bufferGeometry>
-      <pointsMaterial size={0.09} color={color} transparent opacity={0.34} depthWrite={false} />
+      <shaderMaterial
+        uniforms={uniforms}
+        transparent
+        depthWrite={false}
+        vertexShader={`
+          uniform float uTime, uVx, uVy, uMinY, uHeight;
+          void main() {
+            vec3 p = position;
+            p.x = mod(p.x + uTime * uVx + 22.0, 44.0) - 22.0;
+            p.y = mod(p.y - uMinY + uTime * uVy, uHeight) + uMinY;
+            vec4 mv = modelViewMatrix * vec4(p, 1.0);
+            gl_PointSize = clamp(24.0 / -mv.z, 1.5, 4.5);
+            gl_Position = projectionMatrix * mv;
+          }
+        `}
+        fragmentShader={`
+          uniform vec3 uColor;
+          void main() {
+            float d = length(gl_PointCoord - 0.5);
+            if (d > 0.5) discard;
+            gl_FragColor = vec4(uColor, smoothstep(0.5, 0.15, d) * 0.42);
+          }
+        `}
+      />
     </points>
   );
 }
 
-function InWorldAnnotations({ regionData, vis, planetState }) {
+function InWorldAnnotations({ regionData, vis, planetState, isUnderwater = false }) {
   const metrics = Object.fromEntries(
     (regionData.calculated_metrics || []).map((m) => [m.name, m])
   );
@@ -842,7 +901,7 @@ function InWorldAnnotations({ regionData, vis, planetState }) {
       body: `Ice cover ~${Math.round(vis.ice_cover_fraction * 100)}% · Tides ${tideM ? tideM.simulated_value.toFixed(2) : "1.00"}×`,
     },
     indian_ocean: {
-      pos: [-6, 1.1, -9],
+      pos: isUnderwater ? [-12, -2.2, -10] : [-6, 1.1, -9],
       title: "Coral Reef & Lagoon · Visual Model",
       body: `Vitality ~${Math.round((vis.coral_vitality ?? 0.9) * 100)}% · Swell ${vis.tidal_swell_scale.toFixed(2)}×`,
     },
@@ -872,7 +931,7 @@ function InWorldAnnotations({ regionData, vis, planetState }) {
         </div>
       </Html>
 
-      <Html position={[-10, 5.2, -16]} center distanceFactor={26} zIndexRange={[2, 0]}>
+      <Html position={isUnderwater ? [-4.5, -3.2, -12] : [-10, 5.2, -16]} center distanceFactor={26} zIndexRange={[2, 0]}>
         <div className="cosmix-surface-tag">
           <div className="cosmix-surface-tag-title">{regionData.name} Temp (1D Model)</div>
           <div className="cosmix-surface-tag-body">
@@ -883,7 +942,7 @@ function InWorldAnnotations({ regionData, vis, planetState }) {
         </div>
       </Html>
 
-      <Html position={[6, 8.5, -24]} center distanceFactor={28} zIndexRange={[2, 0]}>
+      <Html position={isUnderwater ? [-8, 1.2, -18] : [6, 8.5, -24]} center distanceFactor={28} zIndexRange={[2, 0]}>
         <div className="cosmix-surface-tag">
           <div className="cosmix-surface-tag-title">Sky & Planetary Context</div>
           <div className="cosmix-surface-tag-body">
