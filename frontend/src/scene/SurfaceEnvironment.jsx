@@ -134,22 +134,46 @@ export function SurfaceEnvironment({
   const isUnderwater = regionId === "indian_ocean" && surfaceViewpoint === "underwater";
 
   const [season, setSeason] = useState("june");
-  const sky = seasonalSun(regionData.latitude_deg, planetState.rotation?.axial_tilt_deg ?? 23.439, season);
+  // One accelerated local solar day. At Earth's rotation period, a full day takes
+  // about 92 seconds on screen, matching the orbital-view spin rate.
+  const [solarClockHours, setSolarClockHours] = useState(12);
+  const rotationHours = Math.max(0.5, planetState.rotation?.rotation_period_hours ?? 23.9345);
+  const axialTiltDeg = planetState.rotation?.axial_tilt_deg ?? 23.439;
+  const orbitalDistanceAu = Math.max(0.05, planetState.orbit?.semi_major_axis_au ?? 1.0);
+  const stellarLuminosity = Math.max(0.01, planetState.orbit?.solar_luminosity_solar ?? 1.0);
+  const solarFlux = stellarLuminosity / (orbitalDistanceAu * orbitalDistanceAu);
+  const sky = seasonalSun(regionData.latitude_deg, axialTiltDeg, season);
   season_.uSnow.value = sky.snow;
   season_.uDry.value = sky.dry;
-  const effElevDeg =
-    regionId === "amazon"
-      ? THREE.MathUtils.clamp(sky.noon * 0.3, -6, 30)
-      : THREE.MathUtils.clamp(sky.noon, -6, 65);
-  const elevRad = THREE.MathUtils.degToRad(effElevDeg);
-  const sunVec = useMemo(() => {
-    const az = regionId === "amazon" ? 0.0 : -0.35;
-    return new THREE.Vector3(
-      Math.cos(elevRad) * Math.sin(az),
-      Math.sin(elevRad),
-      -Math.cos(elevRad) * Math.cos(az)
-    ).normalize();
-  }, [elevRad, regionId]);
+
+  useEffect(() => {
+    if (isPaused || isUnderwater) return undefined;
+    const timer = window.setInterval(() => {
+      setSolarClockHours((hours) => {
+        const visualDaySeconds = 92.4 * (rotationHours / 23.9345);
+        return (hours + (24 * 0.1) / visualDaySeconds) % 24;
+      });
+    }, 100);
+    return () => window.clearInterval(timer);
+  }, [isPaused, isUnderwater, rotationHours]);
+
+  // Solar declination follows axial tilt and orbital season. The hour angle then
+  // moves the Sun continuously across the local sky as the planet rotates.
+  const solar = useMemo(() => {
+    const lat = THREE.MathUtils.degToRad(regionData.latitude_deg ?? 0);
+    const tilt = THREE.MathUtils.degToRad(axialTiltDeg);
+    const seasonLongitude = { june: 90, equinox: 0, december: 270 }[season] ?? 90;
+    const declination = Math.asin(Math.sin(tilt) * Math.sin(THREE.MathUtils.degToRad(seasonLongitude)));
+    const hourAngle = THREE.MathUtils.degToRad((solarClockHours - 12) * 15);
+    const east = -Math.cos(declination) * Math.sin(hourAngle);
+    const north = Math.cos(lat) * Math.sin(declination) - Math.sin(lat) * Math.cos(declination) * Math.cos(hourAngle);
+    const up = Math.sin(lat) * Math.sin(declination) + Math.cos(lat) * Math.cos(declination) * Math.cos(hourAngle);
+    const sun = new THREE.Vector3(east, up, -north).normalize();
+    const elevationDeg = THREE.MathUtils.radToDeg(Math.asin(THREE.MathUtils.clamp(up, -1, 1)));
+    const daylight = THREE.MathUtils.smoothstep(up, -0.12, 0.10);
+    return { sun, elevationDeg, daylight };
+  }, [regionData.latitude_deg, axialTiltDeg, season, solarClockHours]);
+  const sunVec = solar.sun;
 
   return (
     <div className="cosmix-canvas-wrap">
@@ -159,7 +183,8 @@ export function SurfaceEnvironment({
           <button key={key} type="button" className={`cosmix-layer-chip ${season === key ? "is-on" : ""}`}
             onClick={() => setSeason(key)}>{text}</button>
         ))}
-        <div>Daylight {sky.hoursFraction === 0 ? "none (polar night)" : sky.hoursFraction === 1 ? "all day (midnight sun)" : `${Math.round(sky.hoursFraction * 100)}% of the day`} · noon sun {Math.round(sky.noon)}°</div>
+        <div>Local solar time {`${String(Math.floor(solarClockHours)).padStart(2, "0")}:${String(Math.floor((solarClockHours % 1) * 60)).padStart(2, "0")}`} · Sun elevation {Math.round(solar.elevationDeg)}°</div>
+        <div>Daylight {sky.hoursFraction === 0 ? "none (polar night)" : sky.hoursFraction === 1 ? "all day (midnight sun)" : `${Math.round(sky.hoursFraction * 100)}% of the day`} · Solar flux {solarFlux.toFixed(2)}× Earth</div>
       </div>
       <Canvas
         shadows
@@ -181,7 +206,7 @@ export function SurfaceEnvironment({
         }}
       >
         <TerrainDetail regionId={regionId} />
-        <Exposure value={isUnderwater ? 0.72 : 0.22 + 0.82 * Math.min(1, sky.insolation / 0.7)} />
+        <Exposure value={isUnderwater ? 0.72 : 0.34 + 0.70 * solar.daylight * THREE.MathUtils.clamp(solarFlux, 0.15, 2.5)} />
         <XRBridge onXRReady={onXRReady} onXRStateChange={onXRStateChange} />
         <PerfSampler />
 
@@ -189,6 +214,9 @@ export function SurfaceEnvironment({
           regionId={regionId}
           isUnderwater={isUnderwater}
           sunVec={sunVec}
+          solarElevationDeg={solar.elevationDeg}
+          solarDaylight={solar.daylight}
+          solarFlux={solarFlux}
           vis={vis}
           planetState={planetState}
           textures={textures}
@@ -261,8 +289,6 @@ export function SurfaceEnvironment({
           isPaused={isPaused}
         />
 
-        <InWorldAnnotations regionData={regionData} vis={vis} planetState={planetState} isUnderwater={isUnderwater} />
-
         <SurfaceCameraController
           regionId={regionId}
           viewpointKey={surfaceViewpoint}
@@ -285,6 +311,9 @@ function BiomeSkyAndLighting({
   regionId,
   isUnderwater,
   sunVec,
+  solarElevationDeg,
+  solarDaylight,
+  solarFlux,
   vis,
   planetState,
   textures,
@@ -293,6 +322,10 @@ function BiomeSkyAndLighting({
 }) {
   const { gl, scene } = useThree();
   const sunPos = useMemo(() => sunVec.clone().multiplyScalar(92), [sunVec]);
+  const sunLightRef = useRef(null);
+  const ambientRef = useRef(null);
+  const hemisphereRef = useRef(null);
+  const sunMeshRef = useRef(null);
 
   const skyPalette = useMemo(() => {
     const palettes = {
@@ -337,7 +370,7 @@ function BiomeSkyAndLighting({
       rt.dispose();
       pmrem.dispose();
     };
-  }, [gl, scene, skyPalette, isUnderwater, sunVec]);
+  }, [gl, scene, skyPalette, isUnderwater]);
 
   const skyUniforms = useMemo(() => {
     const warmShift = vis.melt_water_intensity || 0;
@@ -359,8 +392,49 @@ function BiomeSkyAndLighting({
   }, [sunVec, skyPalette, vis.melt_water_intensity, vis.solar_apparent_scale, vis.cloud_density, isUnderwater]);
 
   useFrame((_, delta) => {
-    if (!isPaused) {
-      skyUniforms.uTime.value += delta;
+    if (!isPaused) skyUniforms.uTime.value += delta;
+
+    if (isUnderwater) return;
+    const sunHeight = Math.sin(THREE.MathUtils.degToRad(solarElevationDeg));
+    const day = THREE.MathUtils.smoothstep(sunHeight, -0.12, 0.10);
+    const twilight = THREE.MathUtils.smoothstep(sunHeight, -0.22, -0.035) *
+      (1 - THREE.MathUtils.smoothstep(sunHeight, 0.015, 0.16));
+    const flux = THREE.MathUtils.clamp(solarFlux, 0.08, 5.0);
+    const nightZenith = new THREE.Color("#030817");
+    const nightHorizon = new THREE.Color("#101a35");
+    const twilightZenith = new THREE.Color("#51334f");
+    const twilightHorizon = new THREE.Color("#e28b62");
+    const dayZenith = new THREE.Color(skyPalette.zenith);
+    const dayHorizon = new THREE.Color(skyPalette.horizon);
+    const glow = new THREE.Color(skyPalette.sunGlow);
+    const warmGlow = new THREE.Color("#ff8b55");
+
+    skyUniforms.uZenithColor.value.copy(nightZenith).lerp(twilightZenith, twilight).lerp(dayZenith, day);
+    skyUniforms.uHorizonColor.value.copy(nightHorizon).lerp(twilightHorizon, twilight).lerp(dayHorizon, day);
+    skyUniforms.uSunGlowColor.value.copy(warmGlow).lerp(glow, day);
+    skyUniforms.uSolarScale.value = vis.solar_apparent_scale * Math.sqrt(flux);
+
+    if (sunLightRef.current) {
+      sunLightRef.current.position.copy(sunVec).multiplyScalar(92);
+      sunLightRef.current.intensity = (0.025 + 2.8 * day) * flux;
+      sunLightRef.current.color.copy(new THREE.Color("#ff9b69")).lerp(new THREE.Color(skyPalette.lightCol), day);
+    }
+    if (ambientRef.current) {
+      ambientRef.current.intensity = (0.075 + (regionId === "amazon" ? 0.48 : 0.24) * day) * Math.min(1.6, Math.sqrt(flux));
+      ambientRef.current.color.set(day > 0.35 ? (regionId === "amazon" ? "#fde68a" : "#93c5fd") : "#26365e");
+    }
+    if (hemisphereRef.current) {
+      hemisphereRef.current.intensity = 0.10 + (regionId === "amazon" ? 0.48 : 0.38) * day;
+      hemisphereRef.current.color.copy(new THREE.Color("#26365e")).lerp(new THREE.Color(skyPalette.horizon), day);
+    }
+    if (sunMeshRef.current) {
+      sunMeshRef.current.position.copy(sunVec).multiplyScalar(92);
+      sunMeshRef.current.visible = solarElevationDeg > -12;
+      sunMeshRef.current.scale.setScalar(0.25 + 0.75 * THREE.MathUtils.smoothstep(solarElevationDeg, -12, 2));
+    }
+    if (scene.environment) scene.environmentIntensity = 0.12 + 0.88 * day * Math.min(1.5, Math.sqrt(flux));
+    if (scene.fog && !arMode) {
+      scene.fog.color.copy(nightHorizon).lerp(twilightHorizon, twilight).lerp(dayHorizon, day);
     }
   });
 
@@ -389,8 +463,9 @@ function BiomeSkyAndLighting({
       )}
 
       <directionalLight
+        ref={sunLightRef}
         position={sunPos.toArray()}
-        intensity={(isUnderwater ? 1.45 : regionId === "indian_ocean" ? 2.15 : 2.85) + (isUnderwater ? 0.25 : vis.solar_apparent_scale * 0.55)}
+        intensity={isUnderwater ? 1.7 : 2.8 * solarFlux * solarDaylight}
         color={isUnderwater ? "#67e8f9" : skyPalette.lightCol}
         castShadow={!isUnderwater}
         shadow-mapSize-width={512}
@@ -406,10 +481,12 @@ function BiomeSkyAndLighting({
         shadow-radius={2}
       />
       <ambientLight
-        intensity={isUnderwater ? 0.18 : regionId === "amazon" ? 0.72 : 0.26}
+        ref={ambientRef}
+        intensity={isUnderwater ? 0.18 : 0.075 + (regionId === "amazon" ? 0.48 : 0.24) * solarDaylight}
         color={isUnderwater ? "#0369a1" : regionId === "amazon" ? "#fde68a" : "#93c5fd"}
       />
       <hemisphereLight
+        ref={hemisphereRef}
         args={[
           isUnderwater ? "#22d3ee" : skyPalette.horizon,
           isUnderwater ? "#02142b" : regionId === "amazon" ? "#2d5a27" : "#1e293b",
@@ -417,7 +494,7 @@ function BiomeSkyAndLighting({
         ]}
       />
 
-      <mesh position={sunPos.toArray()}>
+      <mesh ref={sunMeshRef} position={sunPos.toArray()}>
         <sphereGeometry args={[2.7 * vis.solar_apparent_scale, 24, 24]} />
         <meshBasicMaterial color={skyPalette.sunGlow} />
       </mesh>

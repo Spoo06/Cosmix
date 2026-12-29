@@ -371,7 +371,7 @@ export function EarthModel({
           "#include <emissivemap_fragment>",
           `#include <emissivemap_fragment>
            float cosmixNdotL = dot(normalize(vCosmixWorldNormal), normalize(uSunDir));
-           float cosmixNight = smoothstep(0.05, -0.20, cosmixNdotL);
+          float cosmixNight = 1.0 - smoothstep(-0.20, 0.05, cosmixNdotL);
            totalEmissiveRadiance *= cosmixNight * 1.45;`
         );
     };
